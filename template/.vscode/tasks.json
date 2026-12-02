@@ -1,0 +1,37 @@
+{
+    "version": "2.0.0",
+    "options": {
+        "env": { "PATH": "C:\\Jai\\jai-beta-2-032\\bin;${env:PATH}" }
+    },
+    "problemMatcher": {
+        "owner": "jai",
+        "fileLocation": "absolute",
+        "pattern": {
+            "regexp": "^(.*?):([0-9]+),([0-9]+): (Error|Warning|Info): (.*)$",
+            "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5
+        }
+    },
+    "tasks": [
+        {
+            "label": "jai: build (debug)",
+            "type": "shell",
+            "command": "jai",
+            "args": ["build.jai"],
+            "group": { "kind": "build", "isDefault": true }
+        },
+        {
+            "label": "jai: build (release)",
+            "type": "shell",
+            "command": "jai",
+            "args": ["build.jai", "-", "-release"],
+            "group": "build"
+        },
+        {
+            "label": "jai: build & run",
+            "type": "shell",
+            "command": "jai",
+            "args": ["build.jai", "-", "-run"],
+            "group": "test"
+        }
+    ]
+}
