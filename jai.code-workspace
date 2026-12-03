@@ -1,5 +1,6 @@
 {
     "folders": [
+        { "path": "projects/heartview" },
         { "path": "projects/demo" }
     ],
     "settings": {}

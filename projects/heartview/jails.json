@@ -1,0 +1,6 @@
+{
+    "jai_path": "C:/Jai/jai-beta-2-032/bin/jai.exe",
+    "build_root": "build.jai",
+    "roots": ["src/main.jai"],
+    "local_modules": ["modules"]
+}
