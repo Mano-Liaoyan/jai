@@ -1,0 +1,20 @@
+// Root-folder debug config. The preLaunchTask builds the active file's project
+// and points .build/vscode-debug at it (with bin/vscode-debug.exe a copy of
+// bin/<name>.exe), so one fixed program path works for every project.
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug (MSVC)",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/.build/vscode-debug/bin/vscode-debug.exe",
+            "args": [],
+            "cwd": "${workspaceFolder}/.build/vscode-debug",
+            "stopAtEntry": false,
+            "console": "integratedTerminal",
+            "visualizerFile": "C:/Jai/jai-beta-2-032/editor_support/msvc/jai.natvis",
+            "preLaunchTask": "jai: build for debugger"
+        }
+    ]
+}

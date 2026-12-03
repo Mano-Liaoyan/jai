@@ -40,11 +40,25 @@ Arguments after the lone `-` go to the `build.jai` metaprogram, not the compiler
 
 ## VS Code (profile: **Jai**)
 
-Open `jai.code-workspace` (File > Open Workspace from File). Each project
-appears as its own root folder, with its own tasks, debug config and Jails
-instance.
+There are two ways to open the repo:
+
+**Workspace:** open `jai.code-workspace` (File > Open Workspace from File).
+Each project appears as its own root folder, with its own tasks, debug config
+and Jails instance (`projects/<name>/.vscode/`).
 
 - `Ctrl+Shift+B`: pick a project's build task. Errors appear in the Problems panel.
 - `F5`: pick a project's "Debug (MSVC)" config. It builds, then debugs with `jai.natvis`.
+
+**Root folder:** open `C:\dev\jai` itself (File > Open Folder). The root
+`.vscode/` tasks build **the project that contains the active editor file**
+(via `.vscode/jai.ps1`, run under Windows PowerShell whatever your terminal shell is).
+
+- `Ctrl+Shift+B`: debug build of the current project. Release and build & run
+  are under Run Task.
+- `F5`, "Debug (MSVC)": builds the current project and debugs it. To give
+  launch.json a fixed path, the build points the `.build/vscode-debug` junction
+  at the project and copies `bin/<name>.exe` to `bin/vscode-debug.exe`.
+- If the active file is outside `projects/`, the last built project is used.
+  If none has been built yet, you're asked to pick one in the terminal.
 
 You can also open a single project folder directly (e.g. `code projects/demo`).

@@ -1,0 +1,50 @@
+// Root-folder tasks: used when C:\dev\jai itself is opened as a folder.
+// Each task builds the project that contains the active editor file
+// (projects/<name>/...), via .vscode/jai.ps1. Per-project tasks in
+// projects/<name>/.vscode/ are unaffected (used by jai.code-workspace).
+{
+    "version": "2.0.0",
+    "problemMatcher": {
+        "owner": "jai",
+        "fileLocation": "absolute",
+        "pattern": {
+            "regexp": "^(.*?):([0-9]+),([0-9]+): (Error|Warning|Info): (.*)$",
+            "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5
+        }
+    },
+    "tasks": [
+        {
+            "label": "jai: build (debug)",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/.vscode/jai.ps1",
+                     "-Mode", "debug", "-Path", "${file}"],
+            "group": { "kind": "build", "isDefault": true }
+        },
+        {
+            "label": "jai: build (release)",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/.vscode/jai.ps1",
+                     "-Mode", "release", "-Path", "${file}"],
+            "group": "build"
+        },
+        {
+            "label": "jai: build & run",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/.vscode/jai.ps1",
+                     "-Mode", "run", "-Path", "${file}"],
+            "group": "test"
+        },
+        {
+            // preLaunchTask of "Debug (MSVC)" in launch.json.
+            "label": "jai: build for debugger",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/.vscode/jai.ps1",
+                     "-Mode", "debug-prep", "-Path", "${file}"],
+            "hide": true
+        }
+    ]
+}
