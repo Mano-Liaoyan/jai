@@ -17,42 +17,57 @@ The full spec is [docs/design.md](docs/design.md).
 
 ## Build, run, test
 
-From the repository root (`C:\dev\jai`), with `jai` = `C:\Jai\jai-beta-2-032\bin\jai.exe`:
+heartview runs on Windows and Linux (X11, or Wayland through XWayland). From the
+repository root, with `jai` on PATH (Windows: `C:\Jai\jai-beta-2-032\bin\jai.exe`):
 
 ```sh
-jai projects/heartview/build.jai                # debug build    -> projects/heartview/bin/heartview.exe
-jai projects/heartview/build.jai - -release     # optimized build (same exe name)
+jai projects/heartview/build.jai                # debug build    -> projects/heartview/bin/heartview(.exe)
+jai projects/heartview/build.jai - -release     # optimized build (same name)
 jai projects/heartview/build.jai - -run         # build, then run
-jai projects/heartview/tests/build_tests.jai    # build bin/heartview_tests.exe and run every test area
+jai projects/heartview/tests/build_tests.jai    # build bin/heartview_tests(.exe) and run every test area
 jai projects/heartview/tests/build_tests.jai - -filter picking   # one area
 ```
 
-The build metaprogram also compiles `shaders/*.hlsl` to SPIR-V with the `dxc` that ships
-with Jai and embeds the words in the executable, so there is no separate shader step and
-no `.spv` file at runtime. dxc runs with `-WX`, so a shader warning fails the build.
-`- -out NAME` writes `bin/NAME.exe` instead, e.g. while `heartview.exe` is running.
+The build metaprogram also compiles `shaders/*.hlsl` to SPIR-V with dxc and embeds the
+words in the executable, so there is no separate shader step and no `.spv` file at
+runtime. dxc runs with `-WX`, so a shader warning fails the build. On Windows it uses the
+dxc that ships with Jai; on Linux the `dxc` on PATH. `- -out NAME` writes `bin/NAME`
+instead, e.g. while `heartview` is running.
+
+Linux needs, besides a Vulkan 1.1 driver:
+
+- **dxc**: Jai ships only the Windows one. Unpack `linux_dxc_*.tar.gz` from the
+  [DirectXShaderCompiler releases](https://github.com/microsoft/DirectXShaderCompiler/releases)
+  (or install the Vulkan SDK) and put its `bin/dxc` on PATH.
+- **kdialog or zenity** for Open… / Export FHIR and error messages (kdialog is preferred
+  on KDE). Without either, the dialogs do nothing and errors go to stdout only.
+- **fontconfig** (`fc-match`) to find the UI font.
+- In Jai beta 0.3.001 the Linux Vulkan bindings (`modules/Vulkan/generated_linux.jai`)
+  call `NewArray(..., initialized = false)`; the parameter is `initialize`. Replace it in
+  that file (`sed -i 's/initialized = false/initialize = false/g'`) until a beta fixes it.
 
 In VS Code (profile **Jai**), open `jai.code-workspace` or this folder:
-`Ctrl+Shift+B` builds, `F5` builds and debugs, and `Ctrl+F5` builds and runs without
-the debugger (the working directory is this folder).
+`Ctrl+Shift+B` builds, `F5` builds and debugs ("Debug (MSVC)" on Windows, "Debug (gdb)"
+on Linux), and `Ctrl+F5` builds and runs without the debugger (the working directory is
+this folder).
 
 ### Command line
 
 ```text
-heartview.exe [case.json] [--size WxH] [--camera yaw,pitch,distance[,x,y,z][,ortho|persp]] [--font file.ttf] [--ui-scale S] [--render-scale S] [--selftest [--keep-open]] [--bench [seconds]]
+heartview [case.json] [--size WxH] [--camera yaw,pitch,distance[,x,y,z][,ortho|persp]] [--font file.ttf] [--ui-scale S] [--render-scale S] [--selftest [--keep-open]] [--bench [seconds]]
 ```
 
 - `case.json`: the FHIR Bundle to open. Default: `samples/patient_3vd.json` (a fake
   right-dominant patient with three-vessel disease: LAD prox 80 %, CX dist 75 %, RCA mid
   90 %, D1 40 %, and a retrograde LAD mid → PDA collateral). The arguments are read as
-  Unicode (`GetCommandLineW`), so a path with any characters works.
+  Unicode (on Windows from `GetCommandLineW`), so a path with any characters works.
 - `--size 1920x1080`: initial window size in physical pixels (default 1600x900, at
   least 640x480).
 - `--camera 35,25,190`: initial view: yaw and pitch in degrees, the perspective eye
   distance in mm (it sets the zoom in both projections), an optional pivot point in
   model mm, and an optional `ortho` (default) or `persp`. Handy for screenshots.
-- `--font file.ttf`: the UI font instead of Segoe UI (also `HEARTVIEW_FONT`). A file
-  that isn't a usable TrueType / OpenType font is reported and Segoe UI is used.
+- `--font file.ttf`: the UI font instead of the system one (also `HEARTVIEW_FONT`). A
+  file that isn't a usable TrueType / OpenType font is reported and the system font is used.
 - `--ui-scale 1.5`: the UI scale (0.5 to 4) instead of the monitor's DPI scale, e.g. to
   see the 150 % layout on a 100 % monitor, or 100 % on a high-DPI laptop. The fonts are
   rasterized at the resulting pixel sizes; the 3D line widths keep the monitor's DPI.
@@ -104,8 +119,9 @@ heartview.exe [case.json] [--size WxH] [--camera yaw,pitch,distance[,x,y,z][,ort
 
 If the renderer cannot start (no GPU with Vulkan 1.1, a swapchain, a graphics queue
 that presents to the window and the `independentBlend` feature), a message box shows
-the error and the program exits with code 1. If the GPU stops later (a failed submit or
-frame fence wait, e.g. device lost), a message box says so and the program exits with
+the error (it is also printed to stdout) and the program exits with code 1. If the GPU
+stops later (a failed submit or frame fence wait, e.g. device lost), a message box says
+so and the program exits with
 code 1. A bad or malformed case file never crashes the
 app: the current case stays as it was and the Import report lists the errors,
 warnings and skipped resources.
@@ -140,16 +156,19 @@ band color: green 0-39 %, amber 40-69 %, red 70-100 % (an occlusion is a thin re
 thread). Grafts and collaterals are cyan; the selection glows cyan, and whatever is under
 the cursor gets a cyan outline.
 
-Type: Segoe UI from the Windows fonts folder, in six styles (sizes in px at 100 %):
+Type: the system UI font, in six styles (sizes in px at 100 %): on Windows Segoe UI
+from the Windows fonts folder, on Linux fontconfig's `sans-serif` (`fc-match sans-serif`
+and `sans-serif:semibold`). The styles are
 title 22 semibold, section header 17 semibold, body 16 regular, body strong 16 semibold
 (emphasis), secondary 14 regular in muted grey, and numeric 16 semibold for values,
 tabular and right-aligned so they line up. `--font file.ttf` or the `HEARTVIEW_FONT`
 environment variable overrides the font (one file for all styles). Font files are
 checked before they are loaded (`src/ui/font_file.jai`); when no usable one is found,
 the ImGui default font is used, which has Latin-1 only, so the UI writes `-`, `...` and
-`->` for the en dash, ellipsis and arrow. heartview is per-monitor DPI aware: sizes follow the DPI of
+`->` for the en dash, ellipsis and arrow. On Windows heartview is per-monitor DPI aware: sizes follow the DPI of
 the monitor the window is on, and when the window moves to a monitor with another
-scale it resizes and rebuilds its fonts, so text stays crisp. The scale is in
+scale it resizes and rebuilds its fonts, so text stays crisp. On Linux the scale is the
+desktop's `Xft.dpi` (one scale for the whole X screen), read at startup. The scale is in
 `src/ui/style.jai` and [docs/design.md](docs/design.md) §6.
 
 ## Controls
@@ -208,6 +227,8 @@ build.jai               app build + shader compilation (dxc -> embedded SPIR-V),
 shaders/                HLSL passes (mesh, regions, composite, SMAA edges / weights / blend, final, lines, ImGui)
 shaders/smaa/           the reference SMAA, unmodified: SMAA.hlsl, AreaTex.h, SearchTex.h, LICENSE.txt
 src/main.jai            window, frame loop, viewport, wiring (Case -> perfusion -> meshes -> render), file open/export
+src/platform/           the OS layer, one file per OS (windows.jai, linux.jai): DPI, frame-cap sleep, refresh
+                        rate, command line, environment, message box, system font, file dialogs
 src/selftest.jai        --selftest driver
 src/bench.jai           --bench driver and report
 src/case.jai, mesh.jai  data contracts
@@ -219,7 +240,7 @@ src/fhir/               JSON parser/writer, FHIR import/export
 src/render/             Vulkan renderer and ImGui backend (the only Vulkan code)
 src/interact/           arcball camera and ray picking (headless, tested), tool state machine
 src/ui/                 style.jai (type scale, spacing), font_file.jai (font file check), theme and fonts, top bar,
-                        Case log, footer, viewport overlays (callouts, legend), popups, file dialogs
+                        Case log, footer, viewport overlays (callouts, legend), popups
 tests/                  headless tests, one file per area
 docs/                   design.md; previews: ui_preview.png (the UI), look_preview.png (line-art look),
                         aa_preview.png (anti-aliasing: without and with SMAA),
@@ -248,8 +269,10 @@ changes.
 
 The swapchain uses MAILBOX when the driver offers it (the NVIDIA GPU does; the Intel
 iGPU offers only FIFO and IMMEDIATE), and the main loop caps itself at 1.25 x the refresh
-rate of the window's monitor (75 fps at 60 Hz) with a high-resolution waitable timer, on
-a main thread raised to `THREAD_PRIORITY_HIGHEST` (it sleeps most of each frame). Why:
+rate of the window's monitor (75 fps at 60 Hz). On Windows it sleeps with a
+high-resolution waitable timer, on a main thread raised to `THREAD_PRIORITY_HIGHEST` (it
+sleeps most of each frame); on Linux with `clock_nanosleep`, at normal priority, and the
+refresh rate is the X screen's (XRandR). Why:
 
 - With FIFO on the NVIDIA GPU of this hybrid laptop (the monitors hang off the Intel
   GPU, so every frame is copied across), the presentation engine returned swapchain

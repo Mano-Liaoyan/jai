@@ -61,7 +61,7 @@ View_Rect :: struct { x, y, w, h: float; }
 Ui_State :: struct {
     scale: float = 1;          // UI scale the fonts and style were built for
     scale_override: float;     // --ui-scale (> 0: used instead of the window's DPI scale)
-    window_dpi: u32 = 96;      // the window's DPI (WM_DPICHANGED keeps it current)
+    window_dpi: u32 = 96;      // the window's DPI (on Windows WM_DPICHANGED keeps it current)
     fonts: [#run enum_highest_value(Type_Style) + 1] *ImGui.ImFont;
     digit_w: [#run enum_highest_value(Type_Style) + 1] float;   // the widest digit, for tabular numbers
     font_source: string;       // what was loaded, for the help popover
@@ -132,7 +132,8 @@ ui_build :: () {
 }
 
 // ---------------------------------------------------------------------------
-// Fonts: Segoe UI from the Windows fonts folder, or --font / HEARTVIEW_FONT, or the
+// Fonts: the system UI font (Windows: Segoe UI; Linux: fontconfig's sans-serif), or
+// --font / HEARTVIEW_FONT, or the
 // ImGui default. Nothing is shipped with the project.
 
 // Basic Latin, Latin-1, Latin Extended-A and -B (patient names), General Punctuation
@@ -215,28 +216,13 @@ ui_font_paths :: () -> regular: string, semibold: string {
     if override.count {
         problem := ifx file_exists(override) then font_file_problem(override) else "it was not found";
         if !problem return override, override;
-        print("heartview: font % is not usable (%), using Segoe UI\n", override, problem);
+        print("heartview: font % is not usable (%), using %\n", override, problem, SYSTEM_UI_FONT_NAME);
     }
-    windir := get_environment_variable("WINDIR");
-    if !windir.count  windir = "C:\\Windows";
-    regular  := tprint("%\\Fonts\\segoeui.ttf", windir);
-    semibold := tprint("%\\Fonts\\seguisb.ttf", windir);
-    if !file_exists(regular) || font_file_problem(regular) return "", "";
-    if !file_exists(semibold) || font_file_problem(semibold)  semibold = regular;
+    regular, semibold := system_ui_font_paths();
+    if !regular.count || !file_exists(regular) || font_file_problem(regular) return "", "";
+    if !semibold.count || !file_exists(semibold) || font_file_problem(semibold)  semibold = regular;
     return regular, semibold;
 }
-
-// The value of an environment variable (temp), "" if unset.
-get_environment_variable :: (name: string) -> string {
-    buffer: [1024] u16;
-    n := GetEnvironmentVariableW(utf8_to_wide(name,, temp), buffer.data, buffer.count);
-    if n == 0 || n >= buffer.count return "";
-    value := wide_to_utf8(buffer.data, cast(s32) n,, temp);
-    return value;
-}
-
-ui_kernel32 :: #library,system "kernel32";
-GetEnvironmentVariableW :: (name: *u16, buffer: *u16, size: u32) -> u32 #foreign ui_kernel32;
 
 ui_push_font :: (style: Type_Style) {
     ImGui.PushFont(ui.fonts[style]);

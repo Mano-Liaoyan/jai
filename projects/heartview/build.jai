@@ -1,16 +1,17 @@
-// Build metaprogram. The executable is named after the project folder
-// (projects/foo -> bin/foo.exe).
+// Build metaprogram for Windows and Linux. The executable is named after the project
+// folder (projects/foo -> bin/foo.exe on Windows, bin/foo on Linux).
 //
-//   jai build.jai                   debug build   -> bin/<project>.exe
+//   jai build.jai                   debug build   -> bin/<project>[.exe]
 //   jai build.jai - -release        optimized build
 //   jai build.jai - -run            build, then run the program
-//   jai build.jai - -out NAME       write bin/NAME.exe instead (e.g. while bin/<project>.exe is running)
+//   jai build.jai - -out NAME       write bin/NAME[.exe] instead (e.g. while bin/<project> is running)
 //
 // Everything after the lone "-" is passed to this metaprogram, not the compiler.
 //
 // heartview extras:
-//   - Every shaders/*.hlsl is compiled to SPIR-V (vs_main / ps_main) with the dxc that
-//     ships in modules/dxc_compiler, and the words are embedded in the executable as
+//   - Every shaders/*.hlsl is compiled to SPIR-V (vs_main / ps_main) with dxc: on Windows
+//     the one that ships in modules/dxc_compiler, on Linux the `dxc` on PATH (Microsoft's
+//     Linux release of DirectXShaderCompiler, or the Vulkan SDK's). The words are embedded in the executable as
 //     constants SPIRV_<NAME>_VS / SPIRV_<NAME>_PS (no .spv files at runtime).
 //     Compiled .spv files are cached in .build/shaders and reused while the contents
 //     of the shaders and this script are unchanged (hash in .build/shaders/sources.hash).
@@ -20,8 +21,9 @@
 //     the reference, are converted to constants SMAA_AREA_TEX / SMAA_SEARCH_TEX (their
 //     bytes as a string) with _WIDTH and _HEIGHT.
 //   - BUILD_DEBUG :: true/false is added to the program (validation layers etc.).
-//   - No runtime DLLs need copying: ImGui.lib is static, and Vulkan uses the system
-//     loader (System32/vulkan-1.dll), which is newer than the one in modules/Vulkan.
+//   - No runtime libraries need copying: ImGui is linked statically, and Vulkan uses the
+//     system loader (Windows: System32/vulkan-1.dll, newer than the one in modules/Vulkan;
+//     Linux: libvulkan.so.1).
 
 #import "Basic";
 #import "Compiler";
@@ -33,6 +35,7 @@
 PROJECT_DIR :: #filepath;   // This folder, with a trailing slash.
 EXE_NAME    :: #run path_filename(trim_right(PROJECT_DIR, "/\\"));
 OUTPUT_DIR  :: "bin";
+EXE_SUFFIX  :: #run ifx OS == .WINDOWS then ".exe" else "";
 
 build :: () {
     // This file is only a build script; don't produce an executable from it.
@@ -98,10 +101,10 @@ build :: () {
     if !success return;
 
     elapsed := to_float64_seconds(current_time_monotonic() - start_time);
-    print("Built %/%.exe (%) in % s\n", OUTPUT_DIR, exe_name, ifx release then "release" else "debug", formatFloat(elapsed, trailing_width = 2));
+    print("Built %/% (%) in % s\n", OUTPUT_DIR, tprint("%1%2", exe_name, EXE_SUFFIX), ifx release then "release" else "debug", formatFloat(elapsed, trailing_width = 2));
 
     if run {
-        exe := tprint("%1%2/%3.exe", PROJECT_DIR, OUTPUT_DIR, exe_name);
+        exe := tprint("%1%2/%3%4", PROJECT_DIR, OUTPUT_DIR, exe_name, EXE_SUFFIX);
         print("Running %\n\n", exe);
         run_command(exe);
     }
@@ -112,6 +115,24 @@ build :: () {
 #import "Sort";
 
 SHADER_DIR :: "shaders";
+
+// The dxc to run; "" (with the error logged) when there is none.
+find_dxc :: () -> string {
+    #if OS == .WINDOWS {
+        dxc := tprint("%/dxc_compiler/lib/dxc.exe", modules_dir());
+        if file_exists(dxc) return dxc;
+        log_error("dxc not found at %", dxc);
+    } else {
+        for split(to_string(getenv("PATH")), ":") {
+            dxc := tprint("%/dxc", it);
+            if it.count && file_exists(dxc) return dxc;
+        }
+        log_error("dxc not found on PATH. Install DirectXShaderCompiler (https://github.com/microsoft/DirectXShaderCompiler/releases, linux_dxc_*.tar.gz) or the Vulkan SDK, and put its bin/dxc on PATH.");
+    }
+    return "";
+}
+
+#if OS != .WINDOWS  #import "POSIX";
 
 // Path of the Jai distribution's modules folder.
 modules_dir :: () -> string {
@@ -130,16 +151,13 @@ Shader_Job :: struct {
 // Compiles every shaders/*.hlsl (vs_main and ps_main) in parallel with dxc, then returns
 // Jai source that declares the SPIR-V words as constants.
 compile_shaders :: () -> constants: string, ok: bool {
-    dxc        := tprint("%/dxc_compiler/lib/dxc.exe", modules_dir());
+    dxc        := find_dxc();
     shader_dir := tprint("%1%2", PROJECT_DIR, SHADER_DIR);
     cache_dir  := tprint("%.build/shaders", PROJECT_DIR);
     make_directory_if_it_does_not_exist(tprint("%.build", PROJECT_DIR));
     make_directory_if_it_does_not_exist(cache_dir);
 
-    if !file_exists(dxc) {
-        log_error("dxc not found at %", dxc);
-        return "", false;
-    }
+    if !dxc.count return "", false;
 
     // Any change to any shader source (including shared .hlsli includes) or to this
     // script invalidates every cached .spv. The key is a hash of the contents (file

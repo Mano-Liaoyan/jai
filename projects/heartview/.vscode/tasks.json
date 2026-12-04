@@ -1,7 +1,9 @@
 {
     "version": "2.0.0",
-    "options": {
-        "env": { "PATH": "C:\\Jai\\jai-beta-2-032\\bin;${env:PATH}" }
+    "windows": {
+        "options": {
+            "env": { "PATH": "C:\\Jai\\jai-beta-2-032\\bin;${env:PATH}" }
+        }
     },
     "problemMatcher": {
         "owner": "jai",

@@ -8,10 +8,10 @@
 //   -> render.
 //
 // Command line:
-//   heartview.exe [case.json] [--size WxH] [--camera yaw,pitch,distance[,x,y,z][,ortho|persp]] [--font file.ttf] [--ui-scale S] [--render-scale S] [--selftest [--keep-open]] [--bench [seconds]]
+//   heartview [case.json] [--size WxH] [--camera yaw,pitch,distance[,x,y,z][,ortho|persp]] [--font file.ttf] [--ui-scale S] [--render-scale S] [--selftest [--keep-open]] [--bench [seconds]]
 // Without a path, samples/patient_3vd.json is opened. --camera sets the initial view
 // (degrees, degrees, perspective eye distance in mm, optional pivot, projection; handy
-// for screenshots). --font (or HEARTVIEW_FONT) replaces Segoe UI. --ui-scale replaces the
+// for screenshots). --font (or HEARTVIEW_FONT) replaces the system UI font. --ui-scale replaces the
 // monitor's DPI scale for the UI (e.g. 1.5 to see 150 %). --render-scale (or
 // HEARTVIEW_RENDER_SCALE, 1 to 2) sets the 3D supersampling factor. --selftest drives the tools
 // programmatically through the same gesture code as the mouse and exits with 0 / 1.
@@ -25,8 +25,6 @@
 #import "File_Utilities";
 #import "Window_Creation";
 #import "Input";
-#import "Windows";
-#import "Windows_Utf8";
 #import "System";
 
 #load "case.jai";
@@ -52,9 +50,9 @@
 #load "ui/panels.jai";
 #load "ui/popups.jai";
 #load "ui/viewport.jai";
-#load "ui/file_dialog.jai";
 #load "selftest.jai";
 #load "bench.jai";
+#load "platform/platform.jai";
 
 WINDOW_WIDTH  :: 1600;
 WINDOW_HEIGHT :: 900;
@@ -138,7 +136,7 @@ App :: struct {
 app: App;
 
 main :: () {
-    dpi_init();
+    platform_init();
 
     args := command_line_arguments_utf8();
     case_path := "";
@@ -192,7 +190,7 @@ main :: () {
     app.project_dir = find_project_dir();
     if !case_path.count  case_path = default_case_path();
 
-    context.input_handler.window_proc = heartview_window_proc;   // WM_DPICHANGED, then the Input module's
+    #if OS == .WINDOWS  context.input_handler.window_proc = heartview_window_proc;   // WM_DPICHANGED, then the Input module's
     app.window = create_window(window_w, window_h, WINDOW_TITLE);
     if !app.window {
         fatal_error("Could not create the window.");
@@ -227,7 +225,7 @@ main :: () {
         }
         _, _, w, h := get_dimensions(app.window, false);
         app.width, app.height = cast(s32) w, cast(s32) h;
-        ui_update_fonts_and_style();   // rebuilds only when the UI scale changed (WM_DPICHANGED)
+        ui_update_fonts_and_style();   // rebuilds only when the UI scale changed (Windows: WM_DPICHANGED)
         ui_update_layout(cast(float) w, cast(float) h);
         camera_set_fit(*app.camera, view_home_fit());   // a resize or a new UI scale refits the home view
 
@@ -281,8 +279,7 @@ Pacer :: struct {
     last_target: float64;
     refresh_hz:  float = 60;
     frames_since_query: int = 1000000;
-    timer:       HANDLE;
-    timer_tried: bool;
+    sleep_ready: bool;
 }
 pacer: Pacer;
 
@@ -293,16 +290,9 @@ pace_frame :: () {
         p.frames_since_query = 0;
         p.refresh_hz = monitor_refresh_hz(app.window);
     }
-    if !p.timer_tried {
-        p.timer_tried = true;
-        // At normal priority the timer wake-ups of a windowed process come late on
-        // Windows 11 (measured on the dev laptop, 14 ms waits: p99 15.8 ms late at
-        // NORMAL, 1.7 ms at ABOVE_NORMAL, 0.7 ms at HIGHEST; --bench at ABOVE_NORMAL
-        // still overslept by up to 10 ms now and then). The thread sleeps for most of
-        // each frame, so the higher priority costs other programs next to nothing.
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-        p.timer = CreateWaitableTimerExW(null, null, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-        if !p.timer  timeBeginPeriod(1);   // older Windows: make Sleep(1) mean about 1 ms
+    if !p.sleep_ready {
+        p.sleep_ready = true;
+        precise_sleep_init();
     }
 
     cap := pacer_cap_fps();
@@ -315,43 +305,13 @@ pace_frame :: () {
     p.last_target = target;
     SPIN_S :: 0.001;
     remaining := target - now;
-    if remaining > SPIN_S {
-        if p.timer {
-            due: LARGE_INTEGER;
-            due.QuadPart = -cast(s64) ((remaining - SPIN_S) * 10_000_000);   // relative, 100 ns units
-            SetWaitableTimer(p.timer, *due, 0, null, null, 0);
-            WaitForSingleObject(p.timer, INFINITE);
-        } else {
-            Sleep(cast(s32) ((remaining - SPIN_S) * 1000));
-        }
-    }
+    if remaining > SPIN_S  precise_sleep(remaining - SPIN_S);
     while seconds_since_init() < target {}   // the last millisecond: timers are not that precise
 }
 
 pacer_cap_fps :: () -> float {
     return pacer.refresh_hz * PACE_MARGIN;
 }
-
-// Refresh rate of the monitor showing most of the window; 60 if unknown.
-monitor_refresh_hz :: (window: HWND) -> float {
-    monitor := MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
-    if !monitor return 60;
-    info: MONITORINFOEXA;
-    info.cbSize = size_of(MONITORINFOEXA);
-    if !GetMonitorInfoA(monitor, *info.entity) return 60;
-    mode: DEVMODEA;
-    mode.dmSize = size_of(DEVMODEA);
-    if !EnumDisplaySettingsA(info.szDevice.data, ENUM_CURRENT_SETTINGS, *mode) return 60;
-    hz := cast(float) mode.dmDisplayFrequency;
-    if hz <= 1  return 60;                       // "hardware default"
-    if hz == 59 || hz == 29 || hz == 119 || hz == 143  hz += 0.94;   // integer-rounded NTSC-style rates
-    return clamp(hz, 30, 500);
-}
-
-CREATE_WAITABLE_TIMER_HIGH_RESOLUTION :: 0x2;
-TIMER_ALL_ACCESS :: 0x1F0003;
-pacer_kernel32 :: #library,system "kernel32";
-CreateWaitableTimerExW :: (attributes: *void, name: *u16, flags: u32, access: u32) -> HANDLE #foreign pacer_kernel32;
 
 // ---------------------------------------------------------------------------
 // Files
@@ -431,27 +391,6 @@ show_error :: (format: string, args: .. Any) {
     app.open_error_popup = true;
 }
 
-// The arguments as UTF-8, read from the wide command line, so paths with any
-// characters (C:\TEMP\pfad_ünï\fall.json) arrive intact. Heap; lives for the program.
-command_line_arguments_utf8 :: () -> [] string {
-    count: s32;
-    wide_args := CommandLineToArgvW(GetCommandLineW(), *count);
-    if !wide_args return get_command_line_arguments();
-    defer LocalFree(wide_args);
-
-    args := NewArray(count, string);
-    for * args {
-        utf8, ok := wide_to_utf8(wide_args[it_index]);
-        it.* = ifx ok then utf8 else "";
-    }
-    return args;
-}
-
-cmdline_kernel32 :: #library,system "kernel32";
-cmdline_shell32  :: #library,system "shell32";
-GetCommandLineW    :: () -> *u16 #foreign cmdline_kernel32;
-CommandLineToArgvW :: (command_line: *u16, arg_count: *s32) -> **u16 #foreign cmdline_shell32;
-
 // The heartview folder: next to bin/ when run from there, else the source tree
 // this executable was compiled from.
 find_project_dir :: () -> string {
@@ -499,7 +438,7 @@ apply_camera_arg :: (text: string) {
 
 fatal_error :: (message: string) {
     print("heartview: %\n", message);
-    MessageBoxW(app.window, utf8_to_wide(message,, temp), utf8_to_wide("heartview",, temp), 0x10 /* MB_ICONERROR */);
+    error_box(app.window, message);
     exit(1);
 }
 
@@ -972,35 +911,3 @@ case_copy :: (dst: *Case, src: *Case) {
     for src.grafts       case_add_graft(dst, it);
     for src.collaterals  case_add_collateral(dst, it);
 }
-
-// ---------------------------------------------------------------------------
-// Per-monitor DPI (DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2). Window sizes are physical pixels; the UI scale follows the
-// DPI of the monitor the window is on. Moving to a monitor with another DPI sends
-// WM_DPICHANGED: the window takes the size Windows suggests for the new DPI, and the
-// next frame rebuilds the UI fonts at the new scale (ui_update_fonts_and_style); the
-// renderer picks the DPI up when it recreates the swapchain for the new size.
-
-dpi_init :: () {
-    if !SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)  SetProcessDPIAware();
-}
-
-window_dpi :: (window: HWND) -> u32 {
-    dpi := GetDpiForWindow(window);
-    return ifx dpi > 0 then dpi else 96;
-}
-
-heartview_window_proc :: (hwnd: HWND, message: u32, wParam: WPARAM, lParam: LPARAM) -> s64 #c_call {
-    if message == WM_DPICHANGED {
-        if hwnd == app.window  ui.window_dpi = cast(u32) (wParam & 0xFFFF);
-        rect := cast(*RECT) lParam;   // the suggested window rectangle at the new DPI
-        SetWindowPos(hwnd, null, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
-        return 0;
-    }
-    return MyWindowProc(hwnd, message, wParam, lParam);
-}
-
-#scope_file
-
-dpi_user32 :: #library,system "user32";
-SetProcessDpiAwarenessContext :: (value: DPI_AWARENESS_CONTEXT) -> BOOL #foreign dpi_user32;
-GetDpiForWindow :: (hwnd: HWND) -> u32 #foreign dpi_user32;

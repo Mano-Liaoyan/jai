@@ -12,6 +12,20 @@
             "console": "integratedTerminal",
             "visualizerFile": "C:/Jai/jai-beta-2-032/editor_support/msvc/jai.natvis",
             "preLaunchTask": "jai: build (debug)"
+        },
+        {
+            "name": "Debug (gdb)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/bin/${workspaceFolderBasename}",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "stopAtEntry": false,
+            "MIMode": "gdb",
+            "setupCommands": [
+                { "description": "Pretty-printing", "text": "-enable-pretty-printing", "ignoreFailures": true }
+            ],
+            "preLaunchTask": "jai: build (debug)"
         }
     ]
 }

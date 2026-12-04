@@ -34,7 +34,7 @@ gfx_create_instance :: () -> bool, string {
     extensions: [..] *u8;
     extensions.allocator = temp;
     array_add(*extensions, VK_KHR_SURFACE_EXTENSION_NAME.data);
-    array_add(*extensions, VK_KHR_WIN32_SURFACE_EXTENSION_NAME.data);
+    array_add(*extensions, SURFACE_EXTENSION_NAME.data);
 
     layers: [..] *u8;
     layers.allocator = temp;
@@ -101,22 +101,48 @@ gfx_destroy_instance :: () {
     gfx.instance = null;
 }
 
-gfx_create_surface :: (window: Window_Type) -> bool, string {
-    info: VkWin32SurfaceCreateInfoKHR;
-    info.hinstance = GetModuleHandleW(null);
-    info.hwnd      = window;
-    result := vkCreateWin32SurfaceKHR(gfx.instance, *info, null, *gfx.surface);
-    if result != .SUCCESS return false, sprint("vkCreateWin32SurfaceKHR failed (%).", result);
-    return true, "";
+#if OS == .WINDOWS {
+    SURFACE_EXTENSION_NAME :: VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+
+    gfx_create_surface :: (window: Window_Type) -> bool, string {
+        info: VkWin32SurfaceCreateInfoKHR;
+        info.hinstance = GetModuleHandleW(null);
+        info.hwnd      = window;
+        result := vkCreateWin32SurfaceKHR(gfx.instance, *info, null, *gfx.surface);
+        if result != .SUCCESS return false, sprint("vkCreateWin32SurfaceKHR failed (%).", result);
+        return true, "";
+    }
+} else {
+    // X11 (Window_Creation's backend on Linux). The Vulkan module has no Xlib surface
+    // bindings: the struct is declared here and the function looked up in the instance.
+    SURFACE_EXTENSION_NAME :: "VK_KHR_xlib_surface";
+
+    gfx_create_surface :: (window: Window_Type) -> bool, string {
+        Xlib_Surface_Create_Info :: struct {
+            sType:  VkStructureType = .XLIB_SURFACE_CREATE_INFO_KHR;
+            pNext:  *void;
+            flags:  u32;
+            dpy:    *X11.Display;
+            window: X11.Window;
+        }
+        Create_Xlib_Surface :: #type (instance: VkInstance, info: *Xlib_Surface_Create_Info, allocator: *VkAllocationCallbacks, surface: *VkSurfaceKHR) -> VkResult #c_call;
+
+        create: Create_Xlib_Surface = xx vkGetInstanceProcAddr(gfx.instance, "vkCreateXlibSurfaceKHR");
+        if !create return false, "The Vulkan driver has no vkCreateXlibSurfaceKHR (VK_KHR_xlib_surface).";
+        info: Xlib_Surface_Create_Info;
+        info.dpy    = X11.x_global_display;
+        info.window = window;
+        result := create(gfx.instance, *info, null, *gfx.surface);
+        if result != .SUCCESS return false, sprint("vkCreateXlibSurfaceKHR failed (%).", result);
+        return true, "";
+    }
 }
 
 // Picks a GPU that can draw and present to our surface. Discrete GPUs are preferred;
 // set the environment variable HEARTVIEW_GPU=integrated to prefer the integrated one
 // (e.g. to check the §1 iGPU performance target on a hybrid laptop).
 gfx_pick_device :: () -> bool, string {
-    prefer_integrated := false;
-    env := _wgetenv(cast(*s16) utf8_to_wide("HEARTVIEW_GPU",, temp));
-    if env prefer_integrated = wide_to_utf8(cast(*u16) env,, temp) == "integrated";
+    prefer_integrated := get_environment_variable("HEARTVIEW_GPU") == "integrated";
 
     devices := vkEnumeratePhysicalDevices(gfx.instance);
     defer array_free(devices);
@@ -211,9 +237,8 @@ gfx_pick_device :: () -> bool, string {
     }
 
     gfx.render_scale = ifx gfx.discrete_gpu then RENDER_SCALE_DISCRETE else RENDER_SCALE_MIN;
-    scale_env := _wgetenv(cast(*s16) utf8_to_wide("HEARTVIEW_RENDER_SCALE",, temp));
-    if scale_env {
-        text := wide_to_utf8(cast(*u16) scale_env,, temp);
+    text := get_environment_variable("HEARTVIEW_RENDER_SCALE");
+    if text.count {
         value, ok, rest := string_to_float(text);
         if ok && !rest.count  gfx.render_scale = clamp(value, RENDER_SCALE_MIN, RENDER_SCALE_MAX);
         else  log_error("HEARTVIEW_RENDER_SCALE wants a number from 1 to 2 (got %).", text);
@@ -572,9 +597,8 @@ gfx_choose_present_mode :: () -> VkPresentModeKHR {
     }
 
     wanted := VkPresentModeKHR.MAILBOX_KHR;
-    env := _wgetenv(cast(*s16) utf8_to_wide("HEARTVIEW_PRESENT",, temp));
-    if env {
-        name := wide_to_utf8(cast(*u16) env,, temp);
+    name := get_environment_variable("HEARTVIEW_PRESENT");
+    if name.count {
         if name == "fifo"       wanted = .FIFO_KHR;
         if name == "immediate"  wanted = .IMMEDIATE_KHR;
     }
@@ -753,9 +777,9 @@ gfx_destroy_frame_resources :: () {
 #scope_file
 
 #import "Vulkan";
-#import "Windows";
 #import "Window_Creation";
-#import "Windows_Utf8";
+#if OS == .WINDOWS  #import "Windows";
+else                X11 :: #import "X11";
 
 VALIDATION_LAYER :: "VK_LAYER_KHRONOS_validation";
 

@@ -1,6 +1,6 @@
 // Test build metaprogram. Works from any working directory:
 //
-//   jai tests/build_tests.jai                     build bin/heartview_tests.exe and run every area
+//   jai tests/build_tests.jai                     build bin/heartview_tests[.exe] and run every area
 //   jai tests/build_tests.jai - -filter fhir      run only areas whose name contains "fhir"
 //   jai tests/build_tests.jai - -norun            build only
 //
@@ -27,6 +27,7 @@ TESTS_DIR   :: #filepath;   // .../heartview/tests/, with a trailing slash.
 PROJECT_DIR :: #run path_strip_filename(trim_right(TESTS_DIR, "/\\"));   // .../heartview/, with a trailing slash.
 EXE_NAME    :: "heartview_tests";
 OUTPUT_DIR  :: "bin";
+EXE_SUFFIX  :: #run ifx OS == .WINDOWS then ".exe" else "";
 
 HEADLESS_SRC_FILES :: string.["src/case.jai", "src/mesh.jai", "src/interact/picking.jai", "src/interact/camera.jai", "src/ui/font_file.jai"];
 HEADLESS_SRC_DIRS  :: string.["src/anatomy", "src/analysis", "src/fhir"];
@@ -111,10 +112,10 @@ build :: () {
         exit(1);
     }
 
-    print("Built %/%.exe with % test area(s) and % src file(s).\n", OUTPUT_DIR, EXE_NAME, areas.count, src_files.count);
+    print("Built %/% with % test area(s) and % src file(s).\n", OUTPUT_DIR, tprint("%1%2", EXE_NAME, EXE_SUFFIX), areas.count, src_files.count);
     if no_run return;
 
-    exe := tprint("%1%2/%3.exe", PROJECT_DIR, OUTPUT_DIR, EXE_NAME);
+    exe := tprint("%1%2/%3%4", PROJECT_DIR, OUTPUT_DIR, EXE_NAME, EXE_SUFFIX);
     command: [..] string;
     array_add(*command, exe);
     if filter.count array_add(*command, "-filter", filter);

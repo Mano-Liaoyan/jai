@@ -223,7 +223,7 @@ begin_frame :: (fv: Frame_View, clear: Vector4) -> bool {
     gfx.stats.fence_wait_ms, gfx.stats.acquire_ms, gfx.stats.record_ms, gfx.stats.submit_ms, gfx.stats.present_ms = 0, 0, 0, 0, 0;
     gfx.stats.gpu_ms = -1;
     for * gfx.stats.gpu_pass_ms  it.* = -1;
-    if IsIconic(gfx.window) return false;   // minimized
+    if window_is_minimized(gfx.window) return false;
 
     t0 := seconds_since_init();
     if gfx.swapchain_dirty || !gfx.swapchain {
@@ -874,8 +874,7 @@ Renderer :: struct {
 gfx: Renderer;
 
 gfx_update_dpi_scale :: () {
-    dpi := GetDpiForWindow(gfx.window);
-    gfx.dpi_scale = ifx dpi > 0 then cast(float) dpi / 96.0 else 1.0;
+    gfx.dpi_scale = cast(float) window_dpi(gfx.window) / 96.0;
 }
 
 gfx_write_frame_ubo :: (frame: *Frame_Resources) {
@@ -1029,9 +1028,4 @@ align_up :: (value: u64, alignment: u64) -> u64 {
 #scope_file
 
 #import "Vulkan";
-#import "Windows";
 #import "Window_Creation";
-
-user32_lib :: #library,system "user32";
-IsIconic        :: (hwnd: HWND) -> BOOL #foreign user32_lib;
-GetDpiForWindow :: (hwnd: HWND) -> u32 #foreign user32_lib;

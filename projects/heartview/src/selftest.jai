@@ -2,8 +2,8 @@
 // same gesture entry points as the mouse (app_mouse_down / move / up, app_key), with
 // screen positions computed from the live camera. The window renders throughout.
 //
-//   heartview.exe --selftest               run, print PASS/FAIL lines, exit 0 or 1
-//   heartview.exe --selftest --keep-open   same, then keep running (for screenshots)
+//   heartview --selftest                   run, print PASS/FAIL lines, exit 0 or 1
+//   heartview --selftest --keep-open       same, then keep running (for screenshots)
 //
 // Steps: sample loaded and perfusion as expected (overlay off) -> LIMA to mid LAD by
 // clicking -> LAD territory REPERFUSED -> drag the anastomosis handle -> SVG from the

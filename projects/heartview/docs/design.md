@@ -43,7 +43,8 @@ src/fhir/                   json.jai (parser/writer), import.jai, export.jai (§
 src/render/                 the only code that touches Vulkan or the ImGui renderer backend (§9)
 src/interact/               camera.jai (arcball), picking.jai (ray math), tools.jai (tool state machine)
 src/ui/                     style.jai (type scale, spacing), font_file.jai (font file check), theme and fonts, top bar,
-                            Case log, footer, viewport overlays, popups, file dialogs
+                            Case log, footer, viewport overlays, popups
+src/platform/               the OS layer: platform.jai (the calls), windows.jai, linux.jai (§7)
 src/selftest.jai, bench.jai --selftest and --bench drivers
 shaders/                    mesh.hlsl, regions.hlsl, composite.hlsl, smaa_edges.hlsl, smaa_weights.hlsl,
                             smaa_blend.hlsl, final.hlsl, lines.hlsl, imgui.hlsl; common.hlsli, smaa.hlsli
@@ -60,8 +61,10 @@ docs/                       this file; ui_preview.png, look_preview.png, anatomy
 needs another module imports it itself. Headless files (`case.jai`, `segments.jai`,
 `mesh.jai`, `anatomy/`, `analysis/`, `fhir/`, `interact/picking.jai`,
 `interact/camera.jai`, `ui/font_file.jai`) never import Vulkan, ImGui, Window_Creation or
-Input: they are compiled into the tests. Only Jai distribution modules are used; `ImGui.lib` links
-statically and Vulkan uses the system loader, so no DLLs are copied.
+Input: they are compiled into the tests. Only Jai distribution modules are used; ImGui links
+statically (`ImGui.lib` / `ImGui.a`) and Vulkan uses the system loader, so no shared
+libraries are copied. heartview builds and runs on Windows and Linux (X11 / XWayland);
+OS calls go through `src/platform/` (§7).
 
 ## 3. Anatomy
 
@@ -446,21 +449,22 @@ Layout (logical px times the UI scale, §6.2):
 
 ### 6.1 Typography
 
-Segoe UI from `%WINDIR%\Fonts\segoeui.ttf` and `seguisb.ttf` (semibold); `--font <ttf>`
+The system UI font (`system_ui_font_paths`, `src/platform/`): on Windows Segoe UI from
+`%WINDIR%\Fonts\segoeui.ttf` and `seguisb.ttf` (semibold), on Linux the files
+fontconfig picks for `sans-serif` and `sans-serif:semibold` (`fc-match`); `--font <ttf>`
 or `HEARTVIEW_FONT` overrides both with one file. Every file is checked first
 (`src/ui/font_file.jai`), since ImGui asserts on data that is not a font and its
 stb_truetype reads table offsets unchecked: a TrueType / OpenType signature (or a
 collection, font 0), a table directory and `cmap`, `head`, `hhea`, `hmtx` tables inside
 the file and long enough, and glyph outlines (`glyf` + `loca`, or `CFF `). An override
-that fails the check is reported on stdout and Segoe UI is used; when Segoe UI fails
+that fails the check is reported on stdout and the system font is used; when that fails
 too (or a semibold file alone does, the regular one serves for both), the ImGui default
 font, which has Latin-1 only: the UI then writes `-`, `...` and `->` for the en dash,
 ellipsis and arrow. If the font atlas can't be uploaded, the UI starts over with the
 default font alone. No fonts or third-party branding ship with the project. The scale is one table,
 `TYPE_SCALE` in `src/ui/style.jai`, and every text names a style; no call site picks a
 size. Sizes are em px at 100 % (CSS font size); ImGui sizes a font by its line height,
-so each is loaded at size × (hhea ascender − descender) / unitsPerEm (1.33 for Segoe
-UI), times the UI scale, rounded to whole pixels: each style is its own ImGui font,
+so each is loaded at size × (hhea ascender − descender) / unitsPerEm (1.33 for Segoe UI), times the UI scale, rounded to whole pixels: each style is its own ImGui font,
 rasterized at its real size (no `FontGlobalScale`), so text stays crisp.
 
 | Style | Size, weight | Colour | Used for |
@@ -502,13 +506,16 @@ switches are drawn by the UI. Modals have Cancel and a primary action (Esc / Ent
 
 ### 6.3 DPI
 
-heartview is per-monitor DPI aware (`SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`);
-window sizes are physical pixels. The UI scale is the window's DPI / 96, or
-`--ui-scale S` (0.5–4) to see another scale on any monitor. On `WM_DPICHANGED` the
-window takes the rectangle Windows suggests for the new DPI, and the next frame
-rebuilds the fonts and the style at the new scale (`ui_update_fonts_and_style`,
-`imgui_rebuild_fonts`); the renderer reads the DPI for its line widths when it
-recreates the swapchain.
+Window sizes are physical pixels. The UI scale is the window's DPI / 96, or
+`--ui-scale S` (0.5–4) to see another scale on any monitor.
+
+- **Windows**: per-monitor DPI aware (`SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`).
+  On `WM_DPICHANGED` the window takes the rectangle Windows suggests for the new DPI,
+  and the next frame rebuilds the fonts and the style at the new scale
+  (`ui_update_fonts_and_style`, `imgui_rebuild_fonts`); the renderer reads the DPI for
+  its line widths when it recreates the swapchain.
+- **Linux** (X11 / XWayland): one scale for the whole X screen, the desktop's `Xft.dpi`
+  from the X resource database, read at startup.
 
 ## 7. Interaction
 
@@ -561,12 +568,19 @@ recreates the swapchain.
   description of the hovered stenosis, graft or collateral.
 - **Picking**: a CPU ray against `collect_pick_capsules` and spheres around graft handles
   and stenosis markers, nearest hit; no GPU readback.
-- **Files**: "Open…" (`Ctrl+O`) and "Export FHIR" (`Ctrl+S`) use `GetOpenFileNameW` /
-  `GetSaveFileNameW` in the folder of the current file; Export suggests `<MRN>.json`. An
+- **Files**: "Open…" (`Ctrl+O`) and "Export FHIR" (`Ctrl+S`) open modal file dialogs in
+  the folder of the current file: on Windows `GetOpenFileNameW` / `GetSaveFileNameW`, on
+  Linux kdialog (preferred on KDE) or zenity; Export suggests `<MRN>.json`, and a name
+  without an extension gets `.json`. An
   import with errors or warnings opens the Import report (status, file, counts,
   messages); with only skipped resources the footer links to it.
-- **Command line** (README): the arguments are read from `GetCommandLineW` /
-  `CommandLineToArgvW` and converted to UTF-8, so a case path with any characters opens.
+- **Command line** (README): on Windows the arguments are read from `GetCommandLineW` /
+  `CommandLineToArgvW` and converted to UTF-8, so a case path with any characters opens;
+  on Linux they arrive as UTF-8.
+- **Platform layer**: everything above that depends on the OS (DPI, frame-cap sleep,
+  refresh rate, command line, environment, message box, system font, file dialogs) is
+  in `src/platform/windows.jai` and `src/platform/linux.jai` behind the same calls,
+  listed in `src/platform/platform.jai`.
 
 ## 8. FHIR R4 mapping
 
@@ -661,8 +675,10 @@ Samples (synthetic patients):
 
 ## 9. Rendering
 
-- **Device**: Vulkan 1.1 through the distribution's `Vulkan` module, a Win32 surface from
-  `Window_Creation`'s HWND. A GPU qualifies with Vulkan 1.1, `VK_KHR_swapchain`, a
+- **Device**: Vulkan 1.1 through the distribution's `Vulkan` module, a surface from
+  `Window_Creation`'s window: Win32 (`VK_KHR_win32_surface`, the HWND) on Windows, Xlib
+  (`VK_KHR_xlib_surface`, declared in `vk_device.jai` since the module's Linux bindings
+  lack it) on Linux. A GPU qualifies with Vulkan 1.1, `VK_KHR_swapchain`, a
   graphics queue that can present to the window and the `independentBlend` feature
   (enabled on the device: the x-ray pipelines blend the colour attachment and leave the
   G-buffer untouched, so each attachment has its own blend state). The discrete GPU is
@@ -671,13 +687,14 @@ Samples (synthetic patients):
   installed (messages to stderr).
 - **Present and pacing**: MAILBOX when available, else FIFO
   (`HEARTVIEW_PRESENT=fifo|mailbox|immediate` forces a supported mode). The loop caps
-  itself at 1.25 × the refresh rate of the window's monitor (re-read every 60 frames)
-  with a high-resolution waitable timer and a final 1 ms spin, on a main thread at
-  `THREAD_PRIORITY_HIGHEST`. Why: with FIFO on the NVIDIA GPU of the hybrid dev laptop
+  itself at 1.25 × the refresh rate of the window's monitor (re-read every 60 frames; on
+  Linux the X screen's, from XRandR) with a precise sleep and a final 1 ms spin: on
+  Windows a high-resolution waitable timer on a main thread at
+  `THREAD_PRIORITY_HIGHEST`, on Linux `clock_nanosleep` at normal priority. Why: with FIFO on the NVIDIA GPU of the hybrid dev laptop
   the frame fence waited 50–550 ms; at normal priority timer wake-ups came up to 15 ms
   late; the margin lets a CPU spike of a few ms still make the next vblank.
-- **Shaders**: `shaders/*.hlsl` with `vs_main` / `ps_main`. `build.jai` runs the
-  distribution's `modules/dxc_compiler/lib/dxc.exe -spirv -fvk-use-dx-layout
+- **Shaders**: `shaders/*.hlsl` with `vs_main` / `ps_main`. `build.jai` runs dxc (Windows:
+  the distribution's `modules/dxc_compiler/lib/dxc.exe`; Linux: `dxc` on PATH) `-spirv -fvk-use-dx-layout
   -fspv-target-env=vulkan1.1 -WX -T vs_6_0|ps_6_0` in parallel and embeds the words as
   `SPIRV_<NAME>_VS` / `_PS` constants; no .spv is read at runtime. The .spv cache in
   `.build/shaders` is rebuilt when an FNV-1a hash of the `.hlsl` and `.hlsli` files under
@@ -764,7 +781,7 @@ Samples (synthetic patients):
   At render scale 1 the neighbourhood blending is part of `final`.
 - **Memory**: meshes are ranges in big device-local blocks (first-fit free list with
   coalescing), uploaded through staging; a freed range is reused once its frames completed.
-- **ImGui**: the distribution's `ImGui` module (1.89.6, static); the Vulkan backend is
+- **ImGui**: the distribution's `ImGui` module (1.89.6, static; on Linux it needs `libm`); the Vulkan backend is
   Jai code, platform input comes from Jai's `Input` module.
 - **Scene sync** (`main.jai`): myocardium and great vessels are built once. When the
   Case revision or the overlay toggle changes, perfusion and the pick capsules are
@@ -787,7 +804,7 @@ Samples (synthetic patients):
 ## 10. Testing
 
 - `jai tests/build_tests.jai` compiles `harness.jai`, every `tests/test_<area>.jai` and
-  the headless `src/` files (§2) into `bin/heartview_tests.exe` (intermediates in
+  the headless `src/` files (§2) into `bin/heartview_tests` (`.exe` on Windows; intermediates in
   `.build/tests`) and runs it; the exit code is nonzero on a build or check failure.
   `- -filter <text>` runs the areas whose name contains it; `- -norun` only builds.
 - Each test file defines `tests_<area> :: ()`; the metaprogram scans the directory and
@@ -806,6 +823,6 @@ Samples (synthetic patients):
   re-projection, screen ↔ ray), **camera** (arcball, pan, zoom at the cursor, the eye
   outside the heart in perspective, the home view inside its fit and refitted, both
   projections), **fonts** (`font_file.jai`: real and corrupt files, line height per em).
-- `heartview.exe --selftest` drives the real app through the mouse gesture code and
+- `heartview --selftest` drives the real app through the mouse gesture code and
   exits 0 or 1 (steps in the README). The look is checked on screenshots
   (`--selftest --keep-open`, `--camera`) against §6; `--bench` checks pacing (§1).

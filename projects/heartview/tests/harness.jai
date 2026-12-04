@@ -1,4 +1,4 @@
-// Tiny test harness. Compiled into bin/heartview_tests.exe by tests/build_tests.jai,
+// Tiny test harness. Compiled into bin/heartview_tests[.exe] by tests/build_tests.jai,
 // together with every tests/test_<area>.jai and the headless src/ files.
 //
 // In a test file:
