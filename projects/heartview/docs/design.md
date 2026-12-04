@@ -451,7 +451,9 @@ Layout (logical px times the UI scale, §6.2):
 
 The system UI font (`system_ui_font_paths`, `src/platform/`): on Windows Segoe UI from
 `%WINDIR%\Fonts\segoeui.ttf` and `seguisb.ttf` (semibold), on Linux the files
-fontconfig picks for `sans-serif` and `sans-serif:semibold` (`fc-match`); `--font <ttf>`
+fontconfig picks for `sans-serif` and `sans-serif:semibold` with a `charset` of the
+characters the UI writes beyond Latin-1 (U+2013, 2026, 2192, 2212, 2264, 2265), so a
+desktop font that lacks them (Roboto: no arrow) is passed over; `--font <ttf>`
 or `HEARTVIEW_FONT` overrides both with one file. Every file is checked first
 (`src/ui/font_file.jai`), since ImGui asserts on data that is not a font and its
 stb_truetype reads table offsets unchecked: a TrueType / OpenType signature (or a

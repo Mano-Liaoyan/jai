@@ -84,10 +84,13 @@ error_box :: (window: Window_Type, message: string) {
     if tool == .ZENITY   run_command("zenity", "--error", "--title=heartview", "--no-markup", tprint("--text=%", message));
 }
 
-// The desktop's sans-serif font from fontconfig (fc-match), regular and semibold;
-// "" when fontconfig isn't there.
+// A sans-serif font from fontconfig (fc-match), regular and semibold; "" when
+// fontconfig isn't there. The pattern asks for the characters the UI writes beyond
+// Latin-1 (en dash, ellipsis, arrow, minus, <= >=), so a desktop font without them
+// (Roboto has no arrow) gives way to one that has them.
 system_ui_font_paths :: () -> regular: string, semibold: string {
-    return fc_match("sans-serif"), fc_match("sans-serif:semibold");
+    UI_CHARSET :: ":charset=2013 2026 2192 2212 2264 2265";
+    return fc_match(tprint("sans-serif%", UI_CHARSET)), fc_match(tprint("sans-serif:semibold%", UI_CHARSET));
 }
 SYSTEM_UI_FONT_NAME :: "the system sans-serif font";
 

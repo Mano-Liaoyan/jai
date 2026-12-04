@@ -157,8 +157,9 @@ thread). Grafts and collaterals are cyan; the selection glows cyan, and whatever
 the cursor gets a cyan outline.
 
 Type: the system UI font, in six styles (sizes in px at 100 %): on Windows Segoe UI
-from the Windows fonts folder, on Linux fontconfig's `sans-serif` (`fc-match sans-serif`
-and `sans-serif:semibold`). The styles are
+from the Windows fonts folder, on Linux the `sans-serif` font fontconfig picks among
+those that have the en dash, ellipsis, arrow, minus and <= >= (`fc-match`, regular and
+semibold). The styles are
 title 22 semibold, section header 17 semibold, body 16 regular, body strong 16 semibold
 (emphasis), secondary 14 regular in muted grey, and numeric 16 semibold for values,
 tabular and right-aligned so they line up. `--font file.ttf` or the `HEARTVIEW_FONT`
