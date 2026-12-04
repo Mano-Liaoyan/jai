@@ -29,7 +29,7 @@ float4 ps_main(VS_Out input) : SV_Target {
     float3 rgb;
     [branch]
     if (frame.aa.x <= 1.0) {
-        rgb = SMAANeighborhoodBlending(local * to_scene * frame.viewport.zw).rgb;
+        rgb = smaa_neighborhood_blending(local * to_scene * frame.viewport.zw).rgb;
     } else {
         // Footprint [lo, hi) of this output pixel in scene pixels (at most 3 x 3 of them
         // up to a render scale of 2).

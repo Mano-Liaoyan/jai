@@ -49,16 +49,20 @@ struct Draw_Push {
 #define BIND_COMPOSITE     4   // Texture2D:    scene + outlines + glow (composite.hlsl)
 #define BIND_SMAA_EDGES    5   // Texture2D:    SMAA edges (rg)
 #define BIND_SMAA_WEIGHTS  6   // Texture2D:    SMAA blending weights
-#define BIND_SMAA_AREA     7   // Texture2D:    SMAA area table (rg)
-#define BIND_SMAA_SEARCH   8   // Texture2D:    SMAA search table (r)
+#define BIND_SMAA_AREA     7   // Texture2D:    SMAA AreaTex (R8G8, smaa/AreaTex.h)
+#define BIND_SMAA_SEARCH   8   // Texture2D:    SMAA SearchTex (R8, smaa/SearchTex.h)
 #define BIND_ANTIALIASED   9   // Texture2D:    SMAA output at the render scale (downsampled by final.hlsl)
 #define BIND_LINEAR       10   // SamplerState: bilinear, clamp to edge
 #define BIND_POINT        11   // SamplerState: nearest, clamp to edge
 
-// One full-screen triangle; texture coordinates come from SV_Position in the pixel shaders.
+// One full-screen triangle. Most pixel shaders take texture coordinates from
+// SV_Position; the SMAA passes interpolate fullscreen_texcoord (0..1 over the target,
+// top-left origin) as the reference does.
+float2 fullscreen_texcoord(uint id) {
+    return float2((id << 1) & 2, id & 2);          // (0,0) (2,0) (0,2)
+}
 float4 fullscreen_position(uint id) {
-    float2 uv = float2((id << 1) & 2, id & 2);     // (0,0) (2,0) (0,2)
-    return float4(uv * 2.0 - 1.0, 0.0, 1.0);
+    return float4(fullscreen_texcoord(id) * 2.0 - 1.0, 0.0, 1.0);
 }
 
 // Octahedral normal encoding into [0, 1]^2 (8 bits per channel in the G-buffer).

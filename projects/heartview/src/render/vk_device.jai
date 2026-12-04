@@ -661,14 +661,15 @@ gfx_create_frame_resources :: () -> bool, string {
         if vkAllocateDescriptorSets(gfx.device, *set_info, *gfx.post_set) != .SUCCESS return false, "vkAllocateDescriptorSets failed.";
     }
 
-    // SMAA tables (generated at build time, src/render/smaa_tables.jai).
+    // SMAA's precomputed AreaTex and SearchTex (the reference's shaders/smaa/AreaTex.h
+    // and SearchTex.h, embedded by build.jai), in the formats the reference uses.
     area := SMAA_AREA_TEX;
     if !gfx_create_texture(*gfx.smaa_area, SMAA_AREA_TEX_WIDTH, SMAA_AREA_TEX_HEIGHT, .R8G8_UNORM, area.data, area.count) {
-        return false, "Could not upload the SMAA area table.";
+        return false, "Could not upload the SMAA area texture.";
     }
     search := SMAA_SEARCH_TEX;
     if !gfx_create_texture(*gfx.smaa_search, SMAA_SEARCH_TEX_WIDTH, SMAA_SEARCH_TEX_HEIGHT, .R8_UNORM, search.data, search.count) {
-        return false, "Could not upload the SMAA search table.";
+        return false, "Could not upload the SMAA search texture.";
     }
 
     for * frame: gfx.frames {

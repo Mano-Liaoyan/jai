@@ -5,15 +5,16 @@
 
 struct VS_Out {
     float4 position : SV_Position;
+    float2 texcoord : TEXCOORD0;
 };
 
 VS_Out vs_main(uint id : SV_VertexID) {
     VS_Out o;
     o.position = fullscreen_position(id);
+    o.texcoord = fullscreen_texcoord(id);
     return o;
 }
 
 float4 ps_main(VS_Out input) : SV_Target {
-    float2 texcoord = input.position.xy * frame.viewport.zw;
-    return SMAANeighborhoodBlending(texcoord);
+    return smaa_neighborhood_blending(input.texcoord);
 }

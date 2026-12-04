@@ -47,6 +47,8 @@ src/ui/                     style.jai (type scale, spacing), font_file.jai (font
 src/selftest.jai, bench.jai --selftest and --bench drivers
 shaders/                    mesh.hlsl, regions.hlsl, composite.hlsl, smaa_edges.hlsl, smaa_weights.hlsl,
                             smaa_blend.hlsl, final.hlsl, lines.hlsl, imgui.hlsl; common.hlsli, smaa.hlsli
+shaders/smaa/               the reference SMAA (github.com/iryoku/smaa, MIT): SMAA.hlsl, AreaTex.h,
+                            SearchTex.h, LICENSE.txt, unmodified (§9)
 samples/                    patient_3vd.json, patient_left_dominant.json (§8)
 tests/                      build_tests.jai (metaprogram), harness.jai, test_<area>.jai (§10)
 docs/                       this file; ui_preview.png, look_preview.png, anatomy_preview.png and
@@ -678,10 +680,12 @@ Samples (synthetic patients):
   distribution's `modules/dxc_compiler/lib/dxc.exe -spirv -fvk-use-dx-layout
   -fspv-target-env=vulkan1.1 -WX -T vs_6_0|ps_6_0` in parallel and embeds the words as
   `SPIRV_<NAME>_VS` / `_PS` constants; no .spv is read at runtime. The .spv cache in
-  `.build/shaders` is rebuilt when an FNV-1a hash of `shaders/*.hlsl`, `*.hlsli` and
-  `build.jai` changes. A dxc error or warning fails the build.
+  `.build/shaders` is rebuilt when an FNV-1a hash of the `.hlsl` and `.hlsli` files under
+  `shaders/` (subfolders hold includes only) and `build.jai` changes. A dxc error or
+  warning fails the build.
 - **Anti-aliasing**, all vendor-neutral: MSAA, analytic outlines, SMAA 1x and
-  supersampling. ![before / after](aa_preview.png)
+  supersampling. The preview shows render scale 1 (the integrated GPU's default)
+  without and with SMAA, zoomed 3x: ![MSAA and outlines / with SMAA 1x](aa_preview.png)
   - **MSAA**: 8x on a discrete GPU when the limits (framebuffer colour and depth,
     sampled colour) and `vkGetPhysicalDeviceImageFormatProperties` of every scene
     attachment with its usage allow it, else 4x (guaranteed by Vulkan). An integrated GPU
@@ -720,13 +724,25 @@ Samples (synthetic patients):
   catches occluding contours, so no depth edges are needed. Neighbours come from four
   Gathers in a pinwheel; pixels inside a region exit early. The highlight glow is added
   here too.
-- **SMAA 1x** (`smaa.hlsli`, a port of the MIT-licensed reference by Jimenez et al.,
-  HIGH preset: luma threshold 0.1, 16 search steps, corner rounding 25, no diagonal
-  search) on the composite, before ImGui: edges, blending weights, neighbourhood
-  blending. The area (80 × 80 RG8, orthogonal patterns) and search (64 × 16 R8) tables are
-  computed at compile time by `#run` (`src/render/smaa_tables.jai`) and uploaded at init.
-  It catches what the outlines don't: colour edges such as stenosis rings and the
-  x-ray ghosts.
+- **SMAA 1x**: the reference implementation by Jimenez, Echevarria, Masia, Navarro and
+  Gutierrez (github.com/iryoku/smaa, MIT license), on the composite, before ImGui. Its
+  `SMAA.hlsl` is in `shaders/smaa/` unmodified, with the license; `smaa.hlsli` configures
+  it through its porting API (`SMAA_CUSTOM_SL`: `Texture2D`, `SampleLevel` with the
+  bilinear and nearest clamp samplers, `[flatten]` / `[branch]`; `SMAA_RT_METRICS` from
+  the frame UBO) and `SMAA_PRESET_HIGH`: threshold 0.1, 16 orthogonal and 8 diagonal
+  search steps, corner rounding 25, no predication. The passes are the reference's: the
+  vertex shaders compute its offsets (`SMAA*VS`) and the pixel shaders call
+  `SMAAColorEdgeDetectionPS`, `SMAABlendingWeightCalculationPS` (subsample indices 0)
+  and `SMAANeighborhoodBlendingPS`. The lookup textures are the reference's
+  precomputed `AreaTex.h` (160 × 560, uploaded as `R8G8_UNORM`) and `SearchTex.h`
+  (64 × 16, `R8_UNORM`); `build.jai` reads the byte arrays as data and embeds them
+  (cached in `.build/smaa` while the headers are unchanged). Edges are detected on
+  colour, not luma: hue-only edges such as a red stenosis ring on a violet AT_RISK
+  vessel in the perfusion view differ by under the 0.1 threshold in luma but not per
+  channel, and the composite is gamma-space as the reference requires. Depth or object
+  predication would not help: the geometric edges are already smooth from MSAA and the
+  outlines, and SMAA is there for what they don't cover, colour edges and the x-ray
+  ghosts, which write neither depth nor object index.
 - **Final** (`final.hlsl`), into the swapchain inside the viewport rectangle: at
   render scale 1 the SMAA blending; above it the SMAA output downsampled with an exact
   area (box) filter, each source texel weighted by its overlap with the output pixel,
@@ -742,8 +758,10 @@ Samples (synthetic patients):
 
   | GPU (MSAA, scale) | scene | xray | regions | outlines | SMAA e / w / b | final | overlay | total |
   |---|---|---|---|---|---|---|---|---|
-  | RTX A1000 (8x, 1.5) | 0.50 | 0.20 | 0.08 | 0.23 | 0.06 / 0.09 / 0.08 | 0.05 | 0.04 | 1.34 |
-  | Intel iGPU (4x, 1.0) | 1.66 | 1.82 | 0.38 | 2.22 | 0.38 / 0.30 / – | 0.54 | 0.52 | 7.8 |
+  | RTX A1000 (8x, 1.5) | 0.34 | 0.19 | 0.07 | 0.21 | 0.08 / 0.08 / 0.07 | 0.06 | 0.04 | 1.14 |
+  | Intel iGPU (4x, 1.0) | 1.35 | 1.57 | 0.31 | 2.03 | 0.34 / 0.39 / – | 0.54 | 0.51 | 7.03 |
+
+  At render scale 1 the neighbourhood blending is part of `final`.
 - **Memory**: meshes are ranges in big device-local blocks (first-fit free list with
   coalescing), uploaded through staging; a freed range is reused once its frames completed.
 - **ImGui**: the distribution's `ImGui` module (1.89.6, static); the Vulkan backend is

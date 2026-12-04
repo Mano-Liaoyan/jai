@@ -60,8 +60,8 @@ heartview.exe [case.json] [--size WxH] [--camera yaw,pitch,distance[,x,y,z][,ort
 - `--render-scale 1.5`: supersampling of the 3D view, 1 to 2 (also
   `HEARTVIEW_RENDER_SCALE`; the command line wins). Default 1.5 on a discrete GPU, 1 on
   an integrated one. The scene is rendered at this scale with 8x MSAA (discrete GPU,
-  when supported) or 4x, outlined analytically, smoothed with SMAA 1x and box-filtered
-  down to the window.
+  when supported) or 4x, outlined analytically, smoothed with SMAA 1x (the reference
+  implementation, see Credits and licensing) and box-filtered down to the window.
 - `--selftest`: drives the real app end to end and exits with 0 (pass) or 1 (fail).
   It goes through the same gesture code as the mouse, with screen positions computed
   from the live camera: it checks the sample's perfusion, adds a LIMA to the mid LAD by
@@ -204,7 +204,9 @@ Export then import gives an equal Case. See [docs/design.md §8](docs/design.md#
 ## Source layout
 
 ```text
-build.jai               app build + shader compilation (dxc -> embedded SPIR-V)
+build.jai               app build + shader compilation (dxc -> embedded SPIR-V), SMAA lookup textures
+shaders/                HLSL passes (mesh, regions, composite, SMAA edges / weights / blend, final, lines, ImGui)
+shaders/smaa/           the reference SMAA, unmodified: SMAA.hlsl, AreaTex.h, SearchTex.h, LICENSE.txt
 src/main.jai            window, frame loop, viewport, wiring (Case -> perfusion -> meshes -> render), file open/export
 src/selftest.jai        --selftest driver
 src/bench.jai           --bench driver and report
@@ -220,7 +222,7 @@ src/ui/                 style.jai (type scale, spacing), font_file.jai (font fil
                         Case log, footer, viewport overlays (callouts, legend), popups, file dialogs
 tests/                  headless tests, one file per area
 docs/                   design.md; previews: ui_preview.png (the UI), look_preview.png (line-art look),
-                        aa_preview.png (anti-aliasing, before / after),
+                        aa_preview.png (anti-aliasing: without and with SMAA),
                         anatomy_preview.png and anatomy_preview_left_dominant.png (both dominances)
 ```
 
@@ -233,7 +235,8 @@ repository root, shader cache warm unless noted:
 | Build | Wall time | Compiler's own report (`Total time`) |
 |---|---|---|
 | Debug (`jai projects/heartview/build.jai`) | 1.1-1.2 s | 0.63-0.70 s (front end ~0.14 s, LLVM ~0.28 s, link ~0.22-0.29 s) |
-| Debug, shader cache deleted (all 18 dxc runs: 9 shaders, vertex and pixel) | 1.2-1.3 s | 0.64-0.68 s |
+| Debug, shader cache deleted (all 18 dxc runs: 9 shaders, vertex and pixel) | 1.3-1.7 s | 0.64-0.70 s |
+| Debug, `.build/smaa` deleted (SMAA lookup textures converted again) | 1.8 s | 0.64-0.70 s |
 | Release (`- -release`) | 7.8 s | 7.3 s (LLVM ~7.0 s) |
 | Tests (`tests/build_tests.jai`, build and run) | 2.8 s | 0.51 s to build |
 
@@ -268,14 +271,25 @@ with FIFO, hence 16.7 ms):
 
 | Build, GPU | Orbit p50 / p99 / max (ms) | Hitches (> 1.5 x refresh, all phases) |
 |---|---|---|
-| Debug, NVIDIA | 13.3 / 13.8 / 14.1 | 0 of 759 |
-| Debug, Intel | 16.7 / 17.3 / 17.4 | 0 of 759 |
-| Release, NVIDIA | 13.3 / 13.8 / 14.0 | 0 of 759 |
-| Release, Intel | 16.7 / 17.5 / 17.6 | 0 of 759 |
+| Debug, NVIDIA | 13.3 / 14.3 / 15.7 | 0 of 759 |
+| Debug, Intel | 16.7 / 17.8 / 17.9 | 0 of 759 |
+| Release, NVIDIA | 13.3 / 14.0 / 14.4 | 0 of 759 |
+| Release, Intel | 16.7 / 17.9 / 18.0 | 0 of 759 |
 
-GPU time per frame (p50 / p99): 0.9 / 1.4 ms on the NVIDIA GPU and 5.2 / 7.2 ms on the
-Intel iGPU; at 1920x1080, 1.3 and 7.8 ms (per pass: docs/design.md §9). CPU time per frame without the pacing sleep: about 1 ms in a debug build and
+GPU time per frame (p50 / p99): 0.7 / 1.2 ms on the NVIDIA GPU and 4.4 / 6.7 ms on the
+Intel iGPU; at 1920x1080 (p50), 1.1 and 7.0 ms (per pass: docs/design.md §9). CPU time per frame without the pacing sleep: about 1 ms in a debug build and
 0.6 ms in a release build. The biggest CPU item is the first hover of a
 segment after a Case change, which builds that segment's highlight tube: up to 2.4 ms
 in a debug build and 0.6 ms in a release build. Hover picking is 0.13 ms (debug) at
 p99. The debug build is fast enough for 60 fps, so `Ctrl+F5` needs no special build.
+
+## Credits and licensing
+
+SMAA 1x is the reference implementation of SMAA (Enhanced Subpixel Morphological
+Antialiasing) by Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro and
+Diego Gutierrez, from [github.com/iryoku/smaa](https://github.com/iryoku/smaa):
+`SMAA.hlsl` and the precomputed lookup textures `Textures/AreaTex.h` and
+`Textures/SearchTex.h`, kept unmodified in `shaders/smaa/` and configured by
+`shaders/smaa.hlsli`. It is under the MIT license; the notice is in
+[shaders/smaa/LICENSE.txt](shaders/smaa/LICENSE.txt) and at the top of each of those
+files.

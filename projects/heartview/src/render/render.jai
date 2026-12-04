@@ -73,7 +73,6 @@
 #load "vk_memory.jai";
 #load "pipelines.jai";
 #load "imgui_impl.jai";
-#load "smaa_tables.jai";
 
 // The ImGui bindings, shared with the UI code (src/ui/). Don't declare another
 // "ImGui :: #import" elsewhere in the program; use this one.
