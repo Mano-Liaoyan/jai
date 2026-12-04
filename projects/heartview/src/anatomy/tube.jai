@@ -30,7 +30,17 @@ tube_sweep :: (out: *Mesh_Data, rings: [] Tube_Ring, sides: int,
 
     base := cast(u32) out.vertices.count;
     S    := cast(u32) sides;
-    array_reserve(*out.vertices, out.vertices.count + rings.count * sides + 2);
+    // The vertices and indices are written in place (the tubes have tens of thousands
+    // of vertices; per-vertex appends dominate a debug build).
+    array_reserve(*out.vertices, out.vertices.count + rings.count * sides + 2 * (sides + 1));
+    array_reserve(*out.indices, out.indices.count + (rings.count - 1) * sides * 6 + 2 * sides * 3);
+    array_resize(*out.vertices, out.vertices.count + rings.count * sides, initialize = false);
+    vertex := out.vertices.data + base;
+    around := NewArray(sides, Vector2,, temp);   // (cos, sin) per side
+    for * around {
+        angle := TAU * cast(float) it_index / cast(float) sides;
+        it.* = .{cos(angle), sin(angle)};
+    }
 
     for ring, i: rings {
         t := tangents[i];
@@ -59,25 +69,26 @@ tube_sweep :: (out: *Mesh_Data, rings: [] Tube_Ring, sides: int,
             if ds > 0.0001  slope = (rings[ib].radius - rings[ia].radius) / ds;
         }
 
-        for k: 0..sides - 1 {
-            angle := TAU * cast(float) k / cast(float) sides;
-            dir := n * cos(angle) + b * sin(angle);
-            v: Vertex;
-            v.position = ring.center + dir * ring.radius;
-            v.normal   = normalize(dir - t * slope);
-            v.color    = ring.color;
-            array_add(*out.vertices, v);
+        for around {
+            dir := n * it.x + b * it.y;
+            vertex.position = ring.center + dir * ring.radius;
+            vertex.normal   = normalize(dir - t * slope);
+            vertex.color    = ring.color;
+            vertex += 1;
         }
     }
 
+    first_index := out.indices.count;
+    array_resize(*out.indices, first_index + (rings.count - 1) * sides * 6, initialize = false);
+    index := out.indices.data + first_index;
     for i: 0..cast(u32) rings.count - 2 {
         r0 := base + i * S;
         r1 := r0 + S;
         for k: 0..S - 1 {
-            k1 := (k + 1) % S;
-            a := r0 + k;  b := r0 + k1;
-            c := r1 + k;  d := r1 + k1;
-            array_add(*out.indices, a, b, c,  b, d, c);
+            k1 := ifx k + 1 == S then 0 else k + 1;
+            index[0] = r0 + k;  index[1] = r0 + k1; index[2] = r1 + k;
+            index[3] = r0 + k1; index[4] = r1 + k1; index[5] = r1 + k;
+            index += 6;
         }
     }
 

@@ -3,38 +3,34 @@
 //
 // In-situ LIMA/RIMA leave the mammary origin heading down along the chest wall
 // and lie down onto the epicardium along the target vessel (a gentle S). The
-// aorto-coronary SVG/RADIAL use the arc search below; their tube starts inside
-// the aortic wall so the proximal anastomosis looks flush.
+// aorto-coronary grafts (SVG, RADIAL, free LIMA/RIMA) use the arc search below;
+// their tube starts inside the aortic wall so the proximal anastomosis looks flush.
 
 GRAFT_RADIUS        :: 2.0;
 GRAFT_HANDLE_RADIUS :: 3.0;
-GRAFT_ARTERIAL_COLOR :: Vector4.{0.85, 0.62, 0.16, 1};   // LIMA / RIMA: gold
-GRAFT_VENOUS_COLOR   :: Vector4.{0.42, 0.68, 0.95, 1};   // SVG / RADIAL: light blue
+// §6: every conduit is cyan #19c3d3 (display value); the anastomosis handle is lighter.
+GRAFT_COLOR          :: Vector4.{0.098, 0.765, 0.827, 1};
+GRAFT_HANDLE_COLOR   :: Vector4.{0.45, 0.88, 0.93, 1};
 
-graft_color :: (kind: Graft_Kind) -> Vector4 {
-    return ifx kind == .LIMA || kind == .RIMA then GRAFT_ARTERIAL_COLOR else GRAFT_VENOUS_COLOR;
-}
-
-// LIMA/RIMA: fixed internal-mammary points; SVG/RADIAL: a point on the
-// anterior-right ascending aorta, clear of the pulmonary trunk in the front
-// view (used when Graft.has_source_point is false).
-default_graft_source :: (kind: Graft_Kind) -> Vector3 {
+// In-situ LIMA/RIMA: fixed internal-mammary points; SVG and free LIMA/RIMA: a
+// point on the anterior-right ascending aorta, clear of the pulmonary trunk in
+// the front view; RADIAL a little higher (used when Graft.has_source_point is false).
+default_graft_source :: (kind: Graft_Kind, configuration := Graft_Configuration.IN_SITU) -> Vector3 {
     if kind == {
-        case .LIMA; return .{ 25, VENTRICULAR_BASE_Y + 40, 30};
-        case .RIMA; return .{-25, VENTRICULAR_BASE_Y + 40, 30};
-        case .SVG;
-            wall := aorta_wall_point(34, .{-0.3, 0, 1});
-            return wall;
-        case;
+        case .LIMA; if configuration == .IN_SITU  return .{ 25, VENTRICULAR_BASE_Y + 40, 30};
+        case .RIMA; if configuration == .IN_SITU  return .{-25, VENTRICULAR_BASE_Y + 40, 30};
+        case .RADIAL;
             wall := aorta_wall_point(42, .{-0.55, 0, 1});
             return wall;
     }
+    wall := aorta_wall_point(34, .{-0.3, 0, 1});
+    return wall;
 }
 
 // The graft's source point (explicit or default).
 graft_source :: (g: Graft) -> Vector3 {
-    if g.has_source_point && (g.kind == .SVG || g.kind == .RADIAL) return g.source_point;
-    return default_graft_source(g.kind);
+    if g.has_source_point && graft_is_aortic(g) return g.source_point;
+    return default_graft_source(g.kind, g.configuration);
 }
 
 // Samples the conduit from the source (index 0) to the anastomosis (last).
@@ -45,16 +41,17 @@ graft_curve :: (c: *Case, g: Graft, samples: int, out: *[..] Vector3) {
     p0 := graft_source(g);
     p3 := p0;
     target_tangent: Vector3;
-    if segment_is_built(g.target_segment)  p3, target_tangent = segment_sample(g.target_segment, g.target_t);
-    in_situ := g.kind == .LIMA || g.kind == .RIMA;
-    p1, p2 := graft_control_points(p0, p3, target_tangent, in_situ);
+    if segment_exists(g.target_segment, c.dominance)  p3, target_tangent = segment_sample_for(g.target_segment, g.target_t, c.dominance);
+    p1, p2 := graft_control_points(p0, p3, target_tangent, in_situ = !graft_is_aortic(g));
     n := max(samples, 2);
     for i: 0..n - 1 {
         array_add(out, bezier(p0, p1, p2, p3, cast(float) i / cast(float) (n - 1)));
     }
 }
 
-build_graft_mesh :: (c: *Case, out: *Mesh_Data) {
+// Grafts whose target exists in c.dominance. only_id != 0: just that graft
+// (e.g. for a selection highlight).
+build_graft_mesh :: (c: *Case, out: *Mesh_Data, only_id: u32 = 0) {
     anatomy_init();
     mesh_reset(out);
     curve: [..] Vector3;
@@ -62,10 +59,12 @@ build_graft_mesh :: (c: *Case, out: *Mesh_Data) {
     rings: [..] Tube_Ring;
     rings.allocator = temp;
     for g: c.grafts {
+        if only_id && g.id != only_id continue;
+        if !segment_exists(g.target_segment, c.dominance) continue;
         graft_curve(c, g, 72, *curve);
-        color := graft_color(g.kind);
+        color := GRAFT_COLOR;
         array_reset_keeping_memory(*rings);
-        aortic := g.kind == .SVG || g.kind == .RADIAL;
+        aortic := graft_is_aortic(g);
         if aortic {
             // Start inside the aortic wall (hidden by the opaque aorta) instead
             // of capping the tube at the wall, so the anastomosis looks flush.
@@ -75,8 +74,7 @@ build_graft_mesh :: (c: *Case, out: *Mesh_Data) {
         }
         for curve  array_add(*rings, .{it, GRAFT_RADIUS, color});
         tube_sweep(out, rings, 14, cap_start = !aortic, cap_end = true);
-        handle_color := lerp(color, Vector4.{1, 1, 1, 1}, 0.35);
-        mesh_add_sphere(out, curve[curve.count - 1], GRAFT_HANDLE_RADIUS, handle_color);
+        mesh_add_sphere(out, curve[curve.count - 1], GRAFT_HANDLE_RADIUS, GRAFT_HANDLE_COLOR);
     }
 }
 
@@ -190,7 +188,7 @@ graft_control_points :: (p0: Vector3, p3: Vector3, target_tangent: Vector3, in_s
             r1 := length(myocardium_ray_hit(c, d1) - c);
             r2 := length(myocardium_ray_hit(c, d2) - c);
             f := 1.0;
-            while f <= 2.6 {
+            while f <= 4.0 {
                 q1 := c + d1 * (r1 * f + 6);
                 if radial  q1 = p0 + aortic_normal * (clamp(length(p3 - p0) * 0.45, 15, 50) * f);
                 q2 := c + d2 * (r2 * f + 6);

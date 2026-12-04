@@ -17,7 +17,7 @@ projects/<name>/          one standalone project
   .vscode/                build tasks + debugger config
 template/                 skeleton copied by new-project.sh
 new-project.sh            create a new project
-jai.code-workspace   VS Code multi-root workspace with every project
+jai.code-workspace        VS Code multi-root workspace with every project
 ```
 
 ## New project

@@ -1,5 +1,6 @@
-// Case data model: the patient, stenoses and planned grafts. This is the contract
-// shared by every area. See docs/design.md §4.
+// Case data model: the patient, dominance, stenoses, planned grafts and
+// collaterals. This is the contract shared by every area. See docs/design.md
+// §4.
 //
 // Src-loading convention (applies to every file under src/):
 //   - src files are pulled in with #load, never #import'ed as modules.
@@ -11,67 +12,110 @@
 //   - A src file that needs another *standard* module (String, File, Sort, ...)
 //     #imports it itself at the top of that file. Duplicate imports are harmless.
 //   - Headless files (case.jai, mesh.jai, anatomy/, analysis/, fhir/,
-//     interact/picking.jai) must never import Vulkan, ImGui, Window_Creation,
+//     interact/picking.jai, interact/camera.jai, ui/font_file.jai) must never import Vulkan, ImGui, Window_Creation,
 //     Input or anything else that needs a window or a GPU: they are compiled
 //     into the test executable.
 
-Segment :: enum u8 {   // value == SCCT segment number
-    NONE :: 0;
-    P_RCA :: 1; M_RCA :: 2; D_RCA :: 3; R_PDA :: 4; LM :: 5; P_LAD :: 6; M_LAD :: 7;
-    D_LAD :: 8; D1 :: 9; D2 :: 10; P_LCX :: 11; OM1 :: 12; M_LCX :: 13; OM2 :: 14;
-    L_PDA :: 15; R_PLB :: 16; RAMUS :: 17; L_PLB :: 18;
-}
-SEGMENT_COUNT :: 19;   // index by cast(int) Segment; 0 unused
+#load "segments.jai";   // Segment, Dominance and the SYNTAX topology (§3.1)
 
-segment_name :: (s: Segment) -> string {   // "Mid LAD"
-    index := cast(int) s;
-    if index < 0 || index >= SEGMENT_COUNT return "Unknown";
-    return SEGMENT_NAMES[index];
+// Stenosis bands (§6): 0-39 mild, 40-69 moderate, 70-100 severe. A 100%
+// lesion is SEVERE and is_occluded.
+Severity_Band :: enum u8 { MILD; MODERATE; SEVERE; }
+SIGNIFICANT_STENOSIS_PCT    :: 70.0;
+SIGNIFICANT_LM_STENOSIS_PCT :: 50.0;   // the left main (segment 5) is significant from 50 %
+MODERATE_STENOSIS_PCT       :: 40.0;
+
+// Stenosis length range, mm: the tools, the sliders and the FHIR import all clamp to it.
+STENOSIS_LENGTH_MIN_MM :: 0.5;
+STENOSIS_LENGTH_MAX_MM :: 40.0;
+
+// Flow-limiting by the clinical convention: >= 50 % in the left main, >= 70 % elsewhere.
+stenosis_is_significant :: (segment: Segment, pct: float) -> bool {
+    threshold := ifx segment == .LM then SIGNIFICANT_LM_STENOSIS_PCT else SIGNIFICANT_STENOSIS_PCT;
+    return pct >= threshold;
 }
 
-segment_short_name :: (s: Segment) -> string {   // "mLAD"
-    index := cast(int) s;
-    if index < 0 || index >= SEGMENT_COUNT return "?";
-    return SEGMENT_SHORT_NAMES[index];
+// Severity is stored in whole percent, 0..100, so the % shown always matches the
+// band, the occlusion test and the perfusion rule.
+severity_quantize :: (pct: float) -> float {
+    return clamp(floor(pct + 0.5), 0, 100);
 }
-
-Severity_Band :: enum u8 { MINIMAL; MODERATE; SEVERE; OCCLUDED; } // <50, 50-69, 70-99, 100
-SIGNIFICANT_STENOSIS_PCT :: 70.0;
 
 severity_band :: (pct: float) -> Severity_Band {
-    if pct >= 100 return .OCCLUDED;
     if pct >= SIGNIFICANT_STENOSIS_PCT return .SEVERE;
-    if pct >= 50 return .MODERATE;
-    return .MINIMAL;
+    if pct >= MODERATE_STENOSIS_PCT    return .MODERATE;
+    return .MILD;
+}
+
+is_occluded :: (pct: float) -> bool {
+    return pct >= 100;
 }
 
 Stenosis :: struct {
     id:           u32;
     segment:      Segment;
     t:            float;    // 0..1 along the segment centerline (arc-length parameter)
-    severity_pct: float;    // 0..100 diameter reduction
+    severity_pct: float;    // 0..100 diameter reduction, whole percent (severity_quantize)
     length_mm:    float = 6;
     fhir_id:      string;   // source Observation id; "" if created in app
 }
 
 Graft_Kind   :: enum u8 { LIMA; RIMA; SVG; RADIAL; }
+// LIMA / RIMA only: IN_SITU keeps the mammary origin, FREE is anastomosed to the aorta
+// like an SVG. SVG / RADIAL are always aorto-coronary (the field is ignored for them).
+Graft_Configuration :: enum u8 { IN_SITU; FREE; }
 Graft :: struct {
     id:             u32;
     kind:           Graft_Kind;
-    source_point:   Vector3;  // model space; meaningful for SVG/RADIAL
-    has_source_point: bool;   // false -> anatomy supplies the default for this kind
+    configuration:  Graft_Configuration;
+    source_point:   Vector3;  // model space; meaningful for aorto-coronary grafts (graft_is_aortic)
+    has_source_point: bool;   // false -> anatomy supplies the default source
     target_segment: Segment;
     target_t:       float;    // 0..1 anastomosis position
     fhir_id:        string;
 }
 
+graft_is_mammary :: (kind: Graft_Kind) -> bool {
+    return kind == .LIMA || kind == .RIMA;
+}
+
+// True when the proximal anastomosis is on the aorta: SVG, RADIAL and a free LIMA / RIMA.
+graft_is_aortic :: (g: Graft) -> bool {
+    return !graft_is_mammary(g.kind) || g.configuration == .FREE;
+}
+
+// "LIMA", "Free RIMA", "SVG".
+graft_display_name :: (g: Graft) -> string {
+    name: string;
+    if g.kind == {
+        case .LIMA; name = "LIMA";
+        case .RIMA; name = "RIMA";
+        case .SVG;  name = "SVG";
+        case;       name = "RADIAL";
+    }
+    if graft_is_mammary(g.kind) && g.configuration == .FREE  return tprint("Free %", name);
+    return name;
+}
+
 Patient :: struct { fhir_id, mrn, family_name, given_name, birth_date, gender: string; }
 
+Collateral_Flow :: enum u8 { ANTEGRADE; RETROGRADE; }
+Collateral :: struct {
+    id: u32;
+    from_segment: Segment; from_t: float;   // donor
+    to_segment:   Segment; to_t:   float;   // recipient
+    flow: Collateral_Flow;
+    rentrop_grade: s8 = -1;                 // 0..3, -1 = not graded
+    fhir_id: string;
+}
+
 Case :: struct {
-    patient:  Patient;
-    stenoses: [..] Stenosis;
-    grafts:   [..] Graft;
-    next_id:  u32 = 1;
+    patient:     Patient;
+    dominance:   Dominance;   // RIGHT by default
+    stenoses:    [..] Stenosis;
+    grafts:      [..] Graft;
+    collaterals: [..] Collateral;
+    next_id:     u32 = 1;
     revision: u64;   // bumped by every mutating proc; consumers rebuild when it changes
 }
 
@@ -84,15 +128,21 @@ case_reset :: (c: *Case) {
     c.patient = .{};
     for c.stenoses free_owned(it.fhir_id);
     for c.grafts   free_owned(it.fhir_id);
+    for c.collaterals free_owned(it.fhir_id);
     array_reset(*c.stenoses);
     array_reset(*c.grafts);
+    array_reset(*c.collaterals);
+    c.dominance = .RIGHT;
     c.next_id = 1;
     case_touch(c);
 }
 
 // Assigns a fresh id (the incoming s.id is ignored) and returns it.
+// Stores the severity in whole percent and the length within the stenosis range.
 case_add_stenosis :: (c: *Case, s: Stenosis) -> u32 {
     copy := s;
+    copy.severity_pct = severity_quantize(s.severity_pct);
+    copy.length_mm    = clamp(s.length_mm, STENOSIS_LENGTH_MIN_MM, STENOSIS_LENGTH_MAX_MM);
     copy.id      = take_id(c);
     copy.fhir_id = copy_string(s.fhir_id);
     array_add(*c.stenoses, copy);
@@ -147,6 +197,41 @@ case_find_graft :: (c: *Case, id: u32) -> *Graft {
     return null;
 }
 
+// Assigns a fresh id (the incoming k.id is ignored) and returns it.
+case_add_collateral :: (c: *Case, k: Collateral) -> u32 {
+    copy := k;
+    copy.id      = take_id(c);
+    copy.fhir_id = copy_string(k.fhir_id);
+    array_add(*c.collaterals, copy);
+    case_touch(c);
+    return copy.id;
+}
+
+// Removes while keeping the order of the remaining collaterals. False if id is missing.
+case_remove_collateral :: (c: *Case, id: u32) -> bool {
+    for c.collaterals {
+        if it.id != id continue;
+        free_owned(it.fhir_id);
+        array_ordered_remove_by_index(*c.collaterals, it_index);
+        case_touch(c);
+        return true;
+    }
+    return false;
+}
+
+// Null if missing. The caller edits through the pointer, then calls case_touch.
+case_find_collateral :: (c: *Case, id: u32) -> *Collateral {
+    for * c.collaterals  if it.id == id  return it;
+    return null;
+}
+
+// Changes the dominance. Findings on segments that don't exist in the new
+// dominance are kept (switching back restores them); consumers skip them.
+case_set_dominance :: (c: *Case, d: Dominance) {
+    c.dominance = d;
+    case_touch(c);
+}
+
 // Copies every string of p. Safe to call with p == c.patient.
 case_set_patient :: (c: *Case, p: Patient) {
     old := c.patient;
@@ -164,9 +249,11 @@ case_touch :: (c: *Case) {
     c.revision += 1;
 }
 
-// Compares content: patient strings, then stenoses and grafts as ordered lists.
+// Compares content: patient strings, dominance, then stenoses, grafts and
+// collaterals as ordered lists.
 // Ignores id, next_id and revision. Floats compare with CASE_FLOAT_EPS.
-// A graft's source_point is only compared when has_source_point is true.
+// A graft's source_point is only compared when has_source_point is true, and its
+// configuration only for LIMA / RIMA.
 cases_equal :: (a: *Case, b: *Case) -> bool {
     pa := *a.patient;
     pb := *b.patient;
@@ -176,6 +263,7 @@ cases_equal :: (a: *Case, b: *Case) -> bool {
     if pa.given_name  != pb.given_name  return false;
     if pa.birth_date  != pb.birth_date  return false;
     if pa.gender      != pb.gender      return false;
+    if a.dominance    != b.dominance    return false;
 
     if a.stenoses.count != b.stenoses.count return false;
     for sa: a.stenoses {
@@ -191,6 +279,7 @@ cases_equal :: (a: *Case, b: *Case) -> bool {
     for ga: a.grafts {
         gb := *b.grafts[it_index];
         if ga.kind             != gb.kind             return false;
+        if graft_is_mammary(ga.kind) && ga.configuration != gb.configuration return false;
         if ga.has_source_point != gb.has_source_point return false;
         if ga.has_source_point {
             if !case_near(ga.source_point.x, gb.source_point.x) return false;
@@ -201,31 +290,24 @@ cases_equal :: (a: *Case, b: *Case) -> bool {
         if !case_near(ga.target_t, gb.target_t)      return false;
         if ga.fhir_id != gb.fhir_id                  return false;
     }
+
+    if a.collaterals.count != b.collaterals.count return false;
+    for ka: a.collaterals {
+        kb := *b.collaterals[it_index];
+        if ka.from_segment  != kb.from_segment  return false;
+        if !case_near(ka.from_t, kb.from_t)     return false;
+        if ka.to_segment    != kb.to_segment    return false;
+        if !case_near(ka.to_t, kb.to_t)         return false;
+        if ka.flow          != kb.flow          return false;
+        if ka.rentrop_grade != kb.rentrop_grade return false;
+        if ka.fhir_id       != kb.fhir_id       return false;
+    }
     return true;
 }
 
 CASE_FLOAT_EPS :: 0.001;   // 1e-3 (Jai has no exponent literals)
 
 #scope_file
-
-SEGMENT_NAMES :: string.[
-    "None",
-    "Proximal RCA", "Mid RCA", "Distal RCA", "R-PDA", "Left main",
-    "Proximal LAD", "Mid LAD", "Distal LAD", "First diagonal", "Second diagonal",
-    "Proximal LCx", "Obtuse marginal 1", "Mid/distal LCx", "Obtuse marginal 2",
-    "L-PDA", "R-posterolateral branch", "Ramus intermedius", "L-posterolateral branch",
-];
-
-SEGMENT_SHORT_NAMES :: string.[
-    "-",
-    "pRCA", "mRCA", "dRCA", "R-PDA", "LM",
-    "pLAD", "mLAD", "dLAD", "D1", "D2",
-    "pLCx", "OM1", "mLCx", "OM2",
-    "L-PDA", "R-PLB", "RI", "L-PLB",
-];
-
-#assert SEGMENT_NAMES.count == SEGMENT_COUNT;
-#assert SEGMENT_SHORT_NAMES.count == SEGMENT_COUNT;
 
 take_id :: (c: *Case) -> u32 {
     id := c.next_id;

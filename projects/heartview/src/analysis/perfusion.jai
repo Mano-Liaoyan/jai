@@ -1,15 +1,16 @@
 // Perfusion analysis: a walk from each segment's ostium to its end. See
-// docs/design.md §5 for the precise rule. Uses only the static topology
-// (segment_parent / segment_is_built), so anatomy_init is not required.
+// docs/design.md §5 for the precise rule. Uses only the SYNTAX topology in
+// src/segments.jai (segment_parent / segment_list), so anatomy_init is not
+// required. Only segments that exist in the case's dominance are analyzed;
+// every other entry is NORMAL. Collaterals don't change the state (§5).
 
 Perfusion_State :: enum u8 { NORMAL; AT_RISK; REPERFUSED; }
 
 analyze_perfusion :: (c: *Case, out: *[SEGMENT_COUNT] Perfusion_State) {
     for * out.*  it.* = .NORMAL;
 
-    for index: 1..SEGMENT_COUNT - 1 {
-        s := cast(Segment) index;
-        if !segment_is_built(s) continue;
+    for s: segment_list(c.dominance) {
+        index := cast(int) s;
 
         // Path from the root to s, root first. limit[i] is where the path leaves
         // path[i] (the next segment's parent_t); 1 for s itself (we go to its end).
@@ -42,7 +43,7 @@ analyze_perfusion :: (c: *Case, out: *[SEGMENT_COUNT] Perfusion_State) {
             seg := path[i];
             for st: c.stenoses {
                 if st.segment != seg || st.t > limit[i] continue;
-                array_add(*events, .{depth_index = i, t = st.t, is_graft = false, severity = st.severity_pct});
+                array_add(*events, .{depth_index = i, t = st.t, is_graft = false, segment = seg, severity = st.severity_pct});
             }
             for g: c.grafts {
                 if g.target_segment != seg || g.target_t > limit[i] continue;
@@ -56,7 +57,7 @@ analyze_perfusion :: (c: *Case, out: *[SEGMENT_COUNT] Perfusion_State) {
         for events {
             if it.is_graft {
                 if state == BLOCKED  state = cast(int) Perfusion_State.REPERFUSED;
-            } else if it.severity >= SIGNIFICANT_STENOSIS_PCT {
+            } else if stenosis_is_significant(it.segment, it.severity) {
                 state = BLOCKED;
             }
         }
@@ -71,6 +72,7 @@ Perfusion_Event :: struct {
     depth_index: int;    // position of the segment on the path, root = 0
     t:           float;  // position on that segment
     is_graft:    bool;
+    segment:     Segment;
     severity:    float;
 }
 

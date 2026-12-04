@@ -68,46 +68,6 @@ gfx_imgui_init :: () -> bool, string {
     io.BackendFlags_ |= .RendererHasVtxOffset;
     ImGui.StyleColorsDark();
 
-    // Font atlas -> RGBA8 texture.
-    pixels: *u8;
-    width, height: s32;
-    io.Fonts.GetTexDataAsRGBA32(io.Fonts, *pixels, *width, *height);
-    size := cast(u64) (width * height * 4);
-
-    if !gfx_create_image(*gfx.imgui_font, cast(u32) width, cast(u32) height, .R8G8B8A8_UNORM, ._1_BIT,
-                         .SAMPLED_BIT | .TRANSFER_DST_BIT, .COLOR_BIT) return false, "Could not create the ImGui font texture.";
-
-    staging: Host_Buffer;
-    if !gfx_host_buffer_ensure(*staging, size, .TRANSFER_SRC_BIT) return false, "Could not create the ImGui staging buffer.";
-    memcpy(staging.mapped, pixels, cast(s64) size);
-
-    cmd := gfx_begin_one_shot();
-    range := VkImageSubresourceRange.{aspectMask = .COLOR_BIT, levelCount = 1, layerCount = 1};
-
-    to_transfer: VkImageMemoryBarrier;
-    to_transfer.dstAccessMask       = .TRANSFER_WRITE_BIT;
-    to_transfer.oldLayout           = .UNDEFINED;
-    to_transfer.newLayout           = .TRANSFER_DST_OPTIMAL;
-    to_transfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    to_transfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    to_transfer.image               = gfx.imgui_font.image;
-    to_transfer.subresourceRange    = range;
-    vkCmdPipelineBarrier(cmd, .TOP_OF_PIPE_BIT, .TRANSFER_BIT, 0, 0, null, 0, null, 1, *to_transfer);
-
-    region: VkBufferImageCopy;
-    region.imageSubresource = .{aspectMask = .COLOR_BIT, layerCount = 1};
-    region.imageExtent      = .{cast(u32) width, cast(u32) height, 1};
-    vkCmdCopyBufferToImage(cmd, staging.buffer, gfx.imgui_font.image, .TRANSFER_DST_OPTIMAL, 1, *region);
-
-    to_shader := to_transfer;
-    to_shader.srcAccessMask = .TRANSFER_WRITE_BIT;
-    to_shader.dstAccessMask = .SHADER_READ_BIT;
-    to_shader.oldLayout     = .TRANSFER_DST_OPTIMAL;
-    to_shader.newLayout     = .SHADER_READ_ONLY_OPTIMAL;
-    vkCmdPipelineBarrier(cmd, .TRANSFER_BIT, .FRAGMENT_SHADER_BIT, 0, 0, null, 0, null, 1, *to_shader);
-    gfx_end_one_shot(cmd);
-    gfx_host_buffer_destroy(*staging);
-
     sampler_info: VkSamplerCreateInfo;
     sampler_info.magFilter    = .LINEAR;
     sampler_info.minFilter    = .LINEAR;
@@ -124,6 +84,40 @@ gfx_imgui_init :: () -> bool, string {
     set_info.pSetLayouts        = *gfx.imgui_set_layout;
     if vkAllocateDescriptorSets(gfx.device, *set_info, *gfx.imgui_font_set) != .SUCCESS return false, "vkAllocateDescriptorSets failed.";
 
+    ok, error := gfx_imgui_upload_font_atlas();
+    if !ok return false, error;
+    gfx.imgui_ready = true;
+    return true, "";
+}
+
+// Re-uploads ImGui's font atlas after fonts were added or changed (e.g. the UI loads
+// Segoe UI with io.Fonts.AddFontFromFileTTF after renderer_init). Call it outside
+// begin_frame / end_frame; it waits for the GPU to go idle. Returns false if the atlas
+// could not be built or uploaded; the previous texture then stays bound.
+imgui_rebuild_fonts :: () -> bool {
+    if !gfx.imgui_ready return false;
+    vkDeviceWaitIdle(gfx.device);
+    ok := gfx_imgui_upload_font_atlas();
+    return ok;
+}
+
+// Builds the font atlas, uploads it as an RGBA8 texture and, once that worked, points
+// gfx.imgui_font_set (ImGui's TexID) at it and frees the previous texture.
+gfx_imgui_upload_font_atlas :: () -> bool, string {
+    io := ImGui.GetIO();
+    // Font atlas -> RGBA8 texture.
+    pixels: *u8;
+    width, height: s32;
+    io.Fonts.GetTexDataAsRGBA32(io.Fonts, *pixels, *width, *height);
+    if !pixels || width <= 0 || height <= 0 return false, "The ImGui font atlas could not be built.";
+    font: Gpu_Image;
+    if !gfx_create_texture(*font, cast(u32) width, cast(u32) height, .R8G8B8A8_UNORM, pixels, width * height * 4) {
+        return false, "The ImGui font texture could not be created or uploaded.";
+    }
+
+    // The GPU is idle (gfx_create_texture waited), so the previous texture can go.
+    gfx_destroy_image(*gfx.imgui_font);
+    gfx.imgui_font = font;
     image_info := VkDescriptorImageInfo.{gfx.imgui_sampler, gfx.imgui_font.view, .SHADER_READ_ONLY_OPTIMAL};
     write: VkWriteDescriptorSet;
     write.dstSet          = gfx.imgui_font_set;
@@ -135,8 +129,6 @@ gfx_imgui_init :: () -> bool, string {
 
     // ImTextureID is the VkDescriptorSet to bind for that draw command.
     io.Fonts.TexID = cast(ImGui.ImTextureID) gfx.imgui_font_set;
-
-    gfx.imgui_ready = true;
     return true, "";
 }
 

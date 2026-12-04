@@ -4,6 +4,7 @@
 //   jai build.jai                   debug build   -> bin/<project>.exe
 //   jai build.jai - -release        optimized build
 //   jai build.jai - -run            build, then run the program
+//   jai build.jai - -out NAME       write bin/NAME.exe instead (e.g. while bin/<project>.exe is running)
 //
 // Everything after the lone "-" is passed to this metaprogram, not the compiler.
 //
@@ -11,8 +12,9 @@
 //   - Every shaders/*.hlsl is compiled to SPIR-V (vs_main / ps_main) with the dxc that
 //     ships in modules/dxc_compiler, and the words are embedded in the executable as
 //     constants SPIRV_<NAME>_VS / SPIRV_<NAME>_PS (no .spv files at runtime).
-//     Compiled .spv files are cached in .build/shaders and reused while no shader
-//     source is newer. A dxc error fails the build, with dxc's message shown.
+//     Compiled .spv files are cached in .build/shaders and reused while the contents
+//     of the shaders and this script are unchanged (hash in .build/shaders/sources.hash).
+//     A dxc error fails the build, with dxc's message shown.
 //   - BUILD_DEBUG :: true/false is added to the program (validation layers etc.).
 //   - No runtime DLLs need copying: ImGui.lib is static, and Vulkan uses the system
 //     loader (System32/vulkan-1.dll), which is newer than the one in modules/Vulkan.
@@ -37,6 +39,8 @@ build :: () {
     args    := get_build_options().compile_time_command_line;
     release := array_find(args, "-release");
     run     := array_find(args, "-run");
+    exe_name := EXE_NAME;
+    for args  if it == "-out" && it_index + 1 < args.count  exe_name = args[it_index + 1];
 
     // Shaders first: if they don't compile there is no point compiling the program.
     shader_constants, shaders_ok := compile_shaders();
@@ -45,7 +49,7 @@ build :: () {
         return;
     }
 
-    w := compiler_create_workspace(EXE_NAME);
+    w := compiler_create_workspace(exe_name);
     if !w {
         log_error("Workspace creation failed.");
         return;
@@ -53,7 +57,7 @@ build :: () {
 
     options := get_build_options(w);
     copy_commonly_propagated_fields(get_build_options(), *options);
-    options.output_executable_name = EXE_NAME;
+    options.output_executable_name = exe_name;
     options.output_path            = tprint("%1%2", PROJECT_DIR, OUTPUT_DIR);
     make_directory_if_it_does_not_exist(options.output_path);
     options.intermediate_path      = tprint("%.build", PROJECT_DIR);
@@ -83,10 +87,10 @@ build :: () {
     if !success return;
 
     elapsed := to_float64_seconds(current_time_monotonic() - start_time);
-    print("Built %/%.exe (%) in % s\n", OUTPUT_DIR, EXE_NAME, ifx release then "release" else "debug", formatFloat(elapsed, trailing_width = 2));
+    print("Built %/%.exe (%) in % s\n", OUTPUT_DIR, exe_name, ifx release then "release" else "debug", formatFloat(elapsed, trailing_width = 2));
 
     if run {
-        exe := tprint("%1%2/%3.exe", PROJECT_DIR, OUTPUT_DIR, EXE_NAME);
+        exe := tprint("%1%2/%3.exe", PROJECT_DIR, OUTPUT_DIR, exe_name);
         print("Running %\n\n", exe);
         run_command(exe);
     }
@@ -127,19 +131,31 @@ compile_shaders :: () -> constants: string, ok: bool {
     }
 
     // Any change to any shader source (including shared .hlsli includes) or to this
-    // script invalidates every cached .spv. Simple and still effectively free.
-    newest_source: Apollo_Time;
+    // script invalidates every cached .spv. The key is a hash of the contents (file
+    // modification times proved unreliable here: edited shaders were not recompiled).
     sources: [..] string;
+    hash: u64 = 0xcbf29ce484222325;   // FNV-1a 64
+    fnv :: (h: *u64, bytes: string) {
+        for 0..bytes.count - 1 { h.* ^= bytes[it]; h.* *= 0x100000001b3; }
+    }
+    all_files: [..] string;
     for file_list(shader_dir) {
         if ends_with(it, ".hlsl") array_add(*sources, it);
-        if ends_with(it, ".hlsl") || ends_with(it, ".hlsli") {
-            t := file_modtime_and_size(it);
-            if t > newest_source newest_source = t;
-        }
+        if ends_with(it, ".hlsl") || ends_with(it, ".hlsli") array_add(*all_files, it);
     }
-    script_time := file_modtime_and_size(#file);
-    if script_time > newest_source newest_source = script_time;
+    array_add(*all_files, #file);
     quick_sort(sources, compare_strings);
+    quick_sort(all_files, compare_strings);
+    for all_files {
+        text := read_entire_file(it);
+        fnv(*hash, path_filename(it));
+        fnv(*hash, text);
+    }
+    stamp_path := tprint("%/sources.hash", cache_dir);
+    stamp      := tprint("%", hash);
+    old_stamp, stamp_ok := read_entire_file(stamp_path, log_errors = false);
+    cache_valid := stamp_ok && old_stamp == stamp;
+    file_delete(stamp_path);   // rewritten only after every shader compiled
 
     jobs: [..] Shader_Job;
     for source: sources {
@@ -155,8 +171,8 @@ compile_shaders :: () -> constants: string, ok: bool {
 
     ok := true;
     for * jobs {
-        out_time, _, exists := file_modtime_and_size(it.output);
-        if exists && out_time > newest_source continue;   // cached
+        exists := file_exists(it.output);
+        if exists && cache_valid continue;   // cached
 
         it.started = create_process(*it.process,
             dxc, "-nologo", "-spirv", "-fvk-use-dx-layout", "-fspv-target-env=vulkan1.1", "-WX",
@@ -179,6 +195,7 @@ compile_shaders :: () -> constants: string, ok: bool {
         }
     }
     if !ok return "", false;
+    write_entire_file(stamp_path, stamp);
 
     builder: String_Builder;
     append(*builder, "// Generated by build.jai from shaders/*.hlsl.\n");

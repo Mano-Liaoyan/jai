@@ -1,22 +1,43 @@
-// Great vessels: ascending aorta with an arch stub, and the pulmonary trunk with
-// short left/right pulmonary artery stubs. Opaque tubes. The aorta centreline is
-// also used for the coronary ostia and for picking.
+// Great vessels (§3.2), as in a textbook schematic seen from the front:
+//   AORTA             ascending aorta, arch and a descending stub, with the
+//                     brachiocephalic trunk, left common carotid and left subclavian stubs
+//   PULMONARY_ARTERY  pulmonary trunk with left / right pulmonary artery stubs
+//   SVC, IVC          the venae cavae entering the right atrium
+//   PULMONARY_VEINS   four stubs entering the left atrium
+// Every free tube end is open and shows a dark lumen ring (a rim, a short inward-
+// facing inner wall and a dark bottom), all in the same mesh as the vessel. The
+// tubes start buried in the myocardium (opaque) or in their parent vessel.
 //
-// The aortic and pulmonary roots sit inside the myocardium blob. So the root does
-// not show through the translucent shell as a buried cylinder, each root sweep is
-// clipped just under the epicardium (per azimuth), and the wall flares out a
-// little where it leaves the heart (the sinuses of Valsalva).
+// The aorta centreline is also used for the coronary ostia and for picking. The
+// aortic and pulmonary roots are clipped just under the epicardium (per azimuth)
+// and flare a little where they leave the heart (the sinuses of Valsalva).
 
-AORTA_COLOR     :: Vector4.{0.66, 0.32, 0.30, 1};
-PULMONARY_COLOR :: Vector4.{0.45, 0.42, 0.72, 1};
+Great_Vessel :: enum u8 { AORTA; PULMONARY_ARTERY; SVC; IVC; PULMONARY_VEINS; }
+GREAT_VESSEL_COUNT :: 5;
 
-build_great_vessels_mesh :: (out: *Mesh_Data) {
+// Display values (§6: flat greys).
+GREAT_VESSEL_COLOR :: Vector4.{0.200, 0.204, 0.216, 1};   // #333437
+LUMEN_COLOR        :: Vector4.{0.055, 0.055, 0.060, 1};   // the dark inside of an open end
+
+// One vessel (group) per mesh, so outlines separate them (one object id each).
+build_great_vessel_mesh :: (v: Great_Vessel, out: *Mesh_Data) {
     mesh_reset(out);
     ensure_vessel_paths();
-    sweep_rooted(out, aorta_points, aorta_radii, AORTA_COLOR, 40, AORTIC_SINUS_FLARE, ROOT_CLIP_TOP);
-    sweep_rooted(out, pulmonary_points, pulmonary_radii, PULMONARY_COLOR, 36, PULMONARY_ROOT_FLARE, PULMONARY_CLIP_TOP);
-    sweep_path(out, lpa_points, lpa_radii, PULMONARY_COLOR, 28);
-    sweep_path(out, rpa_points, rpa_radii, PULMONARY_COLOR, 28);
+    if v == {
+        case .AORTA;
+            sweep_rooted(out, aorta_points, aorta_radii, 40, AORTIC_SINUS_FLARE, ROOT_CLIP_TOP, open_end = true);
+            for arch_branches  sweep_stub(out, it.points, it.radii, 20);
+        case .PULMONARY_ARTERY;
+            sweep_rooted(out, pulmonary_points, pulmonary_radii, 36, PULMONARY_ROOT_FLARE, PULMONARY_CLIP_TOP, open_end = false);
+            sweep_stub(out, lpa_points, lpa_radii, 28);
+            sweep_stub(out, rpa_points, rpa_radii, 28);
+        case .SVC;
+            sweep_stub(out, svc_points, svc_radii, 28);
+        case .IVC;
+            sweep_stub(out, ivc_points, ivc_radii, 28);
+        case .PULMONARY_VEINS;
+            for pulmonary_veins  sweep_stub(out, it.points, it.radii, 20);
+    }
 }
 
 // Dense aorta centreline (root first) and its radii; built on first use.
@@ -34,11 +55,6 @@ aorta_wall_point :: (s_mm: float, dir: Vector3) -> wall: Vector3, normal: Vector
     axis_point, t, r := path_frame(aorta_points, aorta_radii, aorta_cum, s);
     n := normalize(dir - t * dot(dir, t));
     return axis_point + n * r, n, axis_point;
-}
-
-aorta_radius_at :: (s_mm: float) -> float {
-    ensure_vessel_paths();
-    return radius_at(aorta_radii, aorta_cum, s_mm);
 }
 
 // Axis point, unit tangent and radius of the aorta at arc length s from the
@@ -83,6 +99,56 @@ aortic_sinus_flare :: (above: float) -> float { return root_flare(above, AORTIC_
 
 AORTIC_ROOT_DEPTH :: 0.3;   // the clipped root edge sits this far under the epicardium
 
+// Appends the dark lumen of an open tube end: a rim (outer radius -> inner) facing
+// `t`, an inner wall going `depth` back into the tube with normals toward the
+// axis, and a dark bottom. `n` is the ring's frame normal (as in tube_sweep: the
+// ring vertex k sits at center + (n cos a + cross(t, n) sin a) * radius), so the
+// rim meets the tube's end ring exactly. t points out of the tube.
+add_open_end :: (out: *Mesh_Data, center: Vector3, t: Vector3, n: Vector3, radius: float, sides: int,
+                 color := GREAT_VESSEL_COLOR, lumen := LUMEN_COLOR) {
+    wall  := max(0.6, radius * 0.11);
+    inner := radius - wall;
+    depth := min(radius * 0.8, 6.0);
+    b := cross(t, n);
+    S := cast(u32) sides;
+
+    dirs := NewArray(sides, Vector3,, temp);
+    for k: 0..sides - 1 {
+        angle := TAU * cast(float) k / cast(float) sides;
+        dirs[k] = n * cos(angle) + b * sin(angle);
+    }
+    // Rim: outer ring then inner ring, normal t.
+    rim := cast(u32) out.vertices.count;
+    for k: 0..sides - 1 {
+        array_add(*out.vertices, .{center + dirs[k] * radius, t, color});
+        array_add(*out.vertices, .{center + dirs[k] * inner,  t, color});
+    }
+    for k: 0..S - 1 {
+        k1 := (k + 1) % S;
+        o0 := rim + 2 * k;  i0 := o0 + 1;
+        o1 := rim + 2 * k1; i1 := o1 + 1;
+        array_add(*out.indices, o0, o1, i0,  o1, i1, i0);
+    }
+    // Inner wall: normals toward the axis, so its front faces face inward.
+    wall_base := cast(u32) out.vertices.count;
+    for k: 0..sides - 1  array_add(*out.vertices, .{center + dirs[k] * inner, -dirs[k], lumen});
+    for k: 0..sides - 1  array_add(*out.vertices, .{center - t * depth + dirs[k] * inner, -dirs[k], lumen});
+    for k: 0..S - 1 {
+        k1 := (k + 1) % S;
+        a := wall_base + k;     b1 := wall_base + k1;      // at the rim
+        c := wall_base + S + k; d := wall_base + S + k1;   // deep
+        array_add(*out.indices, a, b1, c,  b1, d, c);
+    }
+    // Bottom, facing out of the tube.
+    bottom := cast(u32) out.vertices.count;
+    array_add(*out.vertices, .{center - t * depth, t, lumen});
+    for k: 0..sides - 1  array_add(*out.vertices, .{center - t * depth + dirs[k] * inner, t, lumen});
+    for k: 0..S - 1 {
+        k1 := (k + 1) % S;
+        array_add(*out.indices, bottom, bottom + 1 + k, bottom + 1 + k1);
+    }
+}
+
 #scope_file
 
 AORTIC_SINUS_FLARE   :: 2.2;   // mm of extra radius right at the junction
@@ -91,6 +157,8 @@ ROOT_FLARE_LENGTH    :: 9.0;   // mm over which the flare fades out
 ROOT_EXTENSION       :: 20.0;  // the root sweep starts this far below the valve point
 ROOT_CLIP_TOP        :: 50.0;  // no clipping above this arc length (aorta)
 PULMONARY_CLIP_TOP   :: 14.0;
+
+Path :: struct { points: [..] Vector3; radii: [..] float; }
 
 aorta_points:     [..] Vector3;
 aorta_radii:      [..] float;
@@ -102,6 +170,12 @@ lpa_points:       [..] Vector3;
 lpa_radii:        [..] float;
 rpa_points:       [..] Vector3;
 rpa_radii:        [..] float;
+svc_points:       [..] Vector3;
+svc_radii:        [..] float;
+ivc_points:       [..] Vector3;
+ivc_radii:        [..] float;
+arch_branches:    [3] Path;
+pulmonary_veins:  [4] Path;
 paths_built := false;
 
 // Heart-local anchor points (see heart_shape.jai), converted to model space.
@@ -112,32 +186,102 @@ ensure_vessel_paths :: () {
     if paths_built return;
     paths_built = true;
 
+    // Aorta: ascending, the arch over the right pulmonary artery toward the
+    // patient's left and back, and the start of the descending aorta.
     root := heart_to_model(AORTIC_VALVE_LOCAL);
     aorta_knots := Vector3.[
         root,
-        root + .{ -2, 16,  4},
-        root + .{ -3, 34,  6},
-        root + .{  2, 48,  0},
-        root + .{ 12, 54, -12},
-        root + .{ 20, 50, -26},
-        root + .{ 24, 38, -34},
+        root + .{ -5, 16,  3},
+        root + .{ -8, 32,  3},
+        root + .{ -4, 47, -2},
+        root + .{  7, 55, -12},
+        root + .{ 18, 51, -26},
+        root + .{ 26, 38, -36},
+        root + .{ 28, 22, -41},
+        root + .{ 28, 10, -43},
     ];
-    aorta_r := float.[15.5, 15, 14, 13.5, 13, 12.5, 12];
+    aorta_r := float.[15.5, 15, 14, 13.5, 13, 12.5, 12, 11.5, 11.5];
     make_path(aorta_knots, aorta_r, *aorta_points, *aorta_radii);
     polyline_cumulative_lengths(aorta_points, *aorta_cum);
     aorta_length = aorta_cum[aorta_cum.count - 1];
 
-    pv := heart_to_model(PULMONARY_VALVE_LOCAL);
+    // Arch branches, right to left, leaving the top of the arch.
+    Branch :: struct { near: Vector3; dir: Vector3; radius: float; out_len: float; }
+    branches :: Branch.[
+        .{.{-3, 49, -2},  .{-0.40, 1, 0.12}, 6.5, 22},   // brachiocephalic trunk
+        .{.{ 6, 55, -11}, .{ 0.05, 1, 0.00}, 4.2, 20},   // left common carotid
+        .{.{14, 53, -21}, .{ 0.35, 1, -0.1}, 5.0, 20},   // left subclavian
+    ];
+    for b, i: branches {
+        axis, _, r := nearest_on_path(aorta_points, aorta_radii, root + b.near);
+        dir := normalize(b.dir);
+        straight_path(*arch_branches[i], axis, dir, r + b.out_len, b.radius);
+    }
+
+    pv := heart_to_model(PULMONARY_VALVE_LOCAL) + .{4, -2, 11};
     // Kept slim and leaning back so the proximal LAD and the anterior ascending
     // aorta stay visible from the front.
-    trunk_knots := Vector3.[pv, pv + .{ 2, 11, -3}, pv + .{ 6, 20, -7}];
-    make_path(trunk_knots, float.[11, 10.5, 10], *pulmonary_points, *pulmonary_radii);
+    trunk_knots := Vector3.[pv, pv + .{ 4, 14, -2}, pv + .{ 10, 25, -9}];
+    make_path(trunk_knots, float.[9.3, 9.2, 9], *pulmonary_points, *pulmonary_radii);
 
-    split := trunk_knots[2];
-    lpa_knots := Vector3.[split + .{-2, 0, 2}, split + .{ 12, 4, -6}, split + .{ 22, 2, -14}];
+    // The pulmonary arteries start inside the top of the trunk (hidden).
+    split := trunk_knots[2] - normalize(trunk_knots[2] - trunk_knots[1]) * 4;
+    lpa_knots := Vector3.[split + .{-1, 1, 1}, split + .{ 12, 5, -6}, split + .{ 24, 4, -15}];
     make_path(lpa_knots, float.[8, 7.5, 7], *lpa_points, *lpa_radii);
-    rpa_knots := Vector3.[split + .{0, -2, 0}, split + .{-8, -4, -14}, split + .{-20, -6, -22}];
+    rpa_knots := Vector3.[split + .{0, 0, 0}, split + .{-6, 6, -13}, split + .{-20, 8, -22}];
     make_path(rpa_knots, float.[8, 7.5, 7], *rpa_points, *rpa_radii);
+
+    // Venae cavae: the SVC comes down into the top of the right atrium (right of
+    // the ascending aorta), the IVC up into its posterior-inferior part.
+    svc_start := heart_to_model(.{-37, 44, -10});
+    svc_end   := Vector3.{svc_start.x + 2, root.y + 58, svc_start.z - 2};
+    straight_path_to(*svc_points, *svc_radii, svc_start, svc_end, 9);
+    ivc_start := heart_to_model(.{-44, 22, -12});
+    ivc_dir   := normalize(Vector3.{-0.1, -1, -0.2});
+    straight_path_to(*ivc_points, *ivc_radii, ivc_start, exit_point(ivc_start, ivc_dir) + ivc_dir * 16, 10.5);
+
+    // Pulmonary veins: superior / inferior, left / right, into the back of the left atrium.
+    Vein :: struct { local: Vector3; dir_local: Vector3; }
+    veins :: Vein.[
+        .{.{ 20, 51, -25}, .{ 0.75,  0.25, -0.62}},   // left superior
+        .{.{ 21, 41, -27}, .{ 0.75, -0.05, -0.66}},   // left inferior
+        .{.{-10, 47, -28}, .{-0.70,  0.20, -0.68}},   // right superior
+        .{.{-10, 34, -29}, .{-0.70, -0.20, -0.68}},   // right inferior
+    ];
+    for v, i: veins {
+        start := heart_to_model(v.local);
+        dir   := heart_to_model(normalize(v.dir_local));
+        path  := *pulmonary_veins[i];
+        straight_path_to(*path.points, *path.radii, start, exit_point(start, dir) + dir * 12, 5.5);
+    }
+}
+
+// First point along start + dir * s (s >= 0) that is outside the myocardium.
+exit_point :: (start: Vector3, dir: Vector3) -> Vector3 {
+    s := 0.0;
+    while s < 120 && myocardium_surface_distance(start + dir * s) < 0  s += 0.5;
+    return start + dir * s;
+}
+
+nearest_on_path :: (points: [] Vector3, radii: [] float, p: Vector3) -> Vector3, int, float {
+    best := FLOAT32_MAX;
+    index := 0;
+    for points  if length_squared(it - p) < best { best = length_squared(it - p); index = it_index; }
+    return points[index], index, radii[index];
+}
+
+straight_path :: (path: *Path, start: Vector3, dir: Vector3, len: float, radius: float) {
+    straight_path_to(*path.points, *path.radii, start, start + dir * len, radius);
+}
+
+straight_path_to :: (points: *[..] Vector3, radii: *[..] float, a: Vector3, b: Vector3, radius: float) {
+    array_reset(points);
+    array_reset(radii);
+    n := max(2, cast(int) (length(b - a) / 3) + 1);
+    for i: 0..n {
+        array_add(points, lerp(a, b, cast(float) i / n));
+        array_add(radii, radius);
+    }
 }
 
 make_path :: (knots: [] Vector3, knot_radii: [] float, points: *[..] Vector3, radii: *[..] float) {
@@ -183,10 +327,14 @@ root_flare :: (above: float, amount: float) -> float {
     return amount * (1 - u * u * (3 - 2 * u));
 }
 
-sweep_path :: (out: *Mesh_Data, points: [] Vector3, radii: [] float, color: Vector4, sides: int) {
+// A stub: buried start (no cap), open end with a lumen.
+sweep_stub :: (out: *Mesh_Data, points: [] Vector3, radii: [] float, sides: int) {
     rings := NewArray(points.count, Tube_Ring,, temp);
-    for points  rings[it_index] = .{it, radii[it_index], color};
-    tube_sweep(out, rings, sides, cap_start = true, cap_end = true);
+    for points  rings[it_index] = .{it, radii[it_index], GREAT_VESSEL_COLOR};
+    t0 := normalize(points[1] - points[0]);
+    end_n := tube_sweep(out, rings, sides, perpendicular_to(t0), cap_start = false, cap_end = false);
+    last := points.count - 1;
+    add_open_end(out, points[last], normalize(points[last] - points[last - 1]), end_n, radii[last], sides);
 }
 
 // A vessel rising out of the heart: the sweep starts ROOT_EXTENSION below the
@@ -194,9 +342,10 @@ sweep_path :: (out: *Mesh_Data, points: [] Vector3, radii: [] float, color: Vect
 // wall, flare included, comes out of the myocardium (the highest such crossing,
 // AORTIC_ROOT_DEPTH under the surface) and its rings are redistributed between
 // the cut and clip_top. The flare fades in from the cut. The root end is
-// left open: it lies under the epicardium (a cap fan over such a slanted loop
-// would show through the shell).
-sweep_rooted :: (out: *Mesh_Data, points: [] Vector3, radii: [] float, color: Vector4, sides: int, flare: float, clip_top: float) {
+// left open: it lies under the epicardium. The far end is capped, or open with a
+// lumen (open_end).
+sweep_rooted :: (out: *Mesh_Data, points: [] Vector3, radii: [] float, sides: int, flare: float, clip_top: float, open_end: bool) {
+    color := GREAT_VESSEL_COLOR;
     t0 := normalize(points[1] - points[0]);
     step := max(length(points[1] - points[0]), 0.5);
     n_ext := cast(int) ceil(ROOT_EXTENSION / step);
@@ -213,7 +362,11 @@ sweep_rooted :: (out: *Mesh_Data, points: [] Vector3, radii: [] float, color: Ve
 
     base := out.vertices.count;
     first_index := out.indices.count;
-    tube_sweep(out, rings, sides, cap_start = false, cap_end = true);
+    end_n := tube_sweep(out, rings, sides, perpendicular_to(t0), cap_start = false, cap_end = !open_end);
+    if open_end {
+        last := count - 1;
+        add_open_end(out, rings[last].center, normalize(rings[last].center - rings[last - 1].center), end_n, rings[last].radius, sides);
+    }
 
     s_valve := cum[n_ext];
     top := count - 1;

@@ -8,12 +8,15 @@
 //   -> render.
 //
 // Command line:
-//   heartview.exe [case.json] [--size WxH] [--camera yaw,pitch,distance[,x,y,z]] [--selftest [--keep-open]] [--bench [seconds]]
+//   heartview.exe [case.json] [--size WxH] [--camera yaw,pitch,distance[,x,y,z][,ortho|persp]] [--font file.ttf] [--ui-scale S] [--render-scale S] [--selftest [--keep-open]] [--bench [seconds]]
 // Without a path, samples/patient_3vd.json is opened. --camera sets the initial view
-// (degrees, degrees, mm; handy for screenshots). --selftest drives the tools
+// (degrees, degrees, perspective eye distance in mm, optional pivot, projection; handy
+// for screenshots). --font (or HEARTVIEW_FONT) replaces Segoe UI. --ui-scale replaces the
+// monitor's DPI scale for the UI (e.g. 1.5 to see 150 %). --render-scale (or
+// HEARTVIEW_RENDER_SCALE, 1 to 2) sets the 3D supersampling factor. --selftest drives the tools
 // programmatically through the same gesture code as the mouse and exits with 0 / 1.
-// --bench runs a scripted hover / orbit / zoom / pan session and prints frame timings
-// (src/bench.jai).
+// --bench runs a scripted hover / rotate / zoom / pan session, in ortho and perspective,
+// and prints frame and GPU timings (src/bench.jai).
 
 #import "Basic";
 #import "Math";
@@ -28,6 +31,7 @@
 
 #load "case.jai";
 #load "mesh.jai";
+#load "anatomy/collaterals.jai";
 #load "anatomy/coronary_tree.jai";
 #load "anatomy/graft.jai";
 #load "anatomy/great_vessels.jai";
@@ -42,9 +46,13 @@
 #load "interact/camera.jai";
 #load "interact/picking.jai";
 #load "interact/tools.jai";
+#load "ui/font_file.jai";
+#load "ui/style.jai";
 #load "ui/ui.jai";
 #load "ui/panels.jai";
 #load "ui/popups.jai";
+#load "ui/viewport.jai";
+#load "ui/file_dialog.jai";
 #load "selftest.jai";
 #load "bench.jai";
 
@@ -56,8 +64,13 @@ CLICK_SLOP_PX :: 4.0;    // a press that moves less than this is a click, not a 
 
 SOURCE_PROJECT_DIR :: #run path_strip_filename(trim_right(#filepath, "/\\"));   // .../heartview/ at compile time
 
-Gesture :: enum u8 { NONE; ORBIT_OR_CLICK; PAN; HANDLE_DRAG; }
-Hover_Tube :: struct { mesh: Mesh_Handle; exists: bool; built: bool; revision: u64; }
+Gesture :: enum u8 { NONE; ROTATE_OR_CLICK; PAN; HANDLE_DRAG; }
+Hover_Tube :: struct { mesh: Mesh_Handle; exists: bool; built: bool; revision: u64; overlay: bool; }
+// One stenosis ring, graft or collateral: its own mesh and object id, so each is
+// outlined separately and can be highlighted on its own. key: what the mesh was
+// built from (stenosis_ring_keys, graft_mesh_key, collateral_mesh_key).
+Object_Mesh :: struct { mesh: Mesh_Handle; kind: Selection_Kind; id: u32; object_id: u16; key: u64; }
+Callout_Anchor :: struct { kind: Selection_Kind; id: u32; world: Vector3; }
 Mouse_Button :: enum u8 { LEFT; RIGHT; MIDDLE; }
 
 App :: struct {
@@ -71,27 +84,33 @@ App :: struct {
     perf: [SEGMENT_COUNT] Perfusion_State;
     scene_built:    bool;
     scene_revision: u64;
+    scene_overlay:  bool;   // the coronary mesh carries the perfusion colors
 
     // GPU meshes. The static ones are built once at startup.
     myocardium:    Mesh_Handle;
-    great_vessels: Mesh_Handle;
-    coronary:      Mesh_Handle;
-    grafts:        Mesh_Handle;
-    has_coronary, has_grafts_mesh, has_grafts: bool;
+    great_vessels: [GREAT_VESSEL_COUNT] Mesh_Handle;   // one outlined object each
+    // The coronary tree, one mesh per segment: an edit re-uploads only the segments it changed.
+    coronary_tubes: Coronary_Tubes;
+    coronary:       [SEGMENT_COUNT] Mesh_Handle;
+    has_coronary:   [SEGMENT_COUNT] bool;
+    objects:       [..] Object_Mesh;   // stenosis rings, grafts, collaterals of the Case
+    callout_anchors: [..] Callout_Anchor;   // graft / collateral midpoints (§6 callouts)
+    silhouette_points: [..] Vector3;   // a sparse sample of the heart and great vessels (UI overlays keep clear of it)
     scratch: Mesh_Data;
 
     // Hover highlight tubes, one per segment, each built the first time that segment is
-    // hovered after a Case change (a rebuild is 2-4 ms in a debug build; sweeping the
-    // cursor over the tree re-hovers the same segments again and again).
+    // hovered after a Case change (sweeping the cursor over the tree re-hovers the same
+    // segments again and again).
     hover_tube_segment: Segment;
     hover_tubes: [SEGMENT_COUNT] Hover_Tube;
-    scene_builds, hover_tube_builds: int;   // counters for --bench
+    // Counters for --bench: scene syncs, and the meshes they rebuilt.
+    scene_builds, hover_tube_builds, coronary_segment_builds, object_builds: int;
 
     capsules: [..] Capsule;
     heart_center: Vector3;
     heart_radius: float;
 
-    camera: Orbit_Camera;
+    camera: Arcball_Camera;
     tools:  Tool_State;
 
     // Mouse gesture state (pixels, window client area).
@@ -101,31 +120,30 @@ App :: struct {
     last_x, last_y:   float;
     gesture_moved:    bool;
     mouse_x, mouse_y: float;
-    mouse_in_view:    bool;    // over the 3D view, not over ImGui
+    mouse_in_view:    bool;    // over the 3D viewport, not over ImGui
 
-    hover:        Pick_Hit;     // coronary / aorta under the mouse
-    hover_object: Object_Hit;   // stenosis marker / graft handle under the mouse
+    hover:         Pick_Hit;     // vessel, aorta, graft or collateral under the mouse
+    hover_finding: Object_Hit;   // what a Select click would pick there
 
     // UI state.
-    path_buffer: [1024] u8;
+    current_path: string;       // heap: the last opened or exported file
     status_text: string;        // heap
     last_import: Import_Result;
     last_import_path: string;   // heap
-    show_import_report: bool;
     error_text: string;         // heap
     open_error_popup: bool;
-    frame_ms_avg := 16.0;
     project_dir: string;        // heap, with a trailing slash
 }
 
 app: App;
 
 main :: () {
-    SetProcessDPIAware();
+    dpi_init();
 
-    args := get_command_line_arguments();
+    args := command_line_arguments_utf8();
     case_path := "";
     camera_arg := "";
+    render_scale: float;   // 0: the renderer's default for the GPU
     window_w, window_h: s32 = WINDOW_WIDTH, WINDOW_HEIGHT;
     for args {
         if it_index == 0 continue;
@@ -147,7 +165,20 @@ main :: () {
             }
             continue;
         }
-        if it_index > 1 && (args[it_index - 1] == "--camera" || args[it_index - 1] == "--size") continue;
+        if it == "--font" && it_index + 1 < args.count { ui.font_override = copy_string(args[it_index + 1]); continue; }
+        if it == "--ui-scale" && it_index + 1 < args.count {
+            scale, ok, rest := string_to_float(args[it_index + 1]);
+            if ok && !rest.count && scale >= 0.5 && scale <= 4  ui.scale_override = scale;
+            else  print("--ui-scale wants a number from 0.5 to 4 (got %)\n", args[it_index + 1]);
+            continue;
+        }
+        if it == "--render-scale" && it_index + 1 < args.count {
+            scale, ok, rest := string_to_float(args[it_index + 1]);
+            if ok && !rest.count && scale >= 1 && scale <= 2  render_scale = scale;
+            else  print("--render-scale wants a number from 1 to 2 (got %)\n", args[it_index + 1]);
+            continue;
+        }
+        if it_index > 1 && (args[it_index - 1] == "--camera" || args[it_index - 1] == "--size" || args[it_index - 1] == "--font" || args[it_index - 1] == "--ui-scale" || args[it_index - 1] == "--render-scale") continue;
         if it_index > 1 && args[it_index - 1] == "--bench" {
             _, ok := string_to_float(it);
             if ok continue;
@@ -160,28 +191,30 @@ main :: () {
 
     app.project_dir = find_project_dir();
     if !case_path.count  case_path = default_case_path();
-    set_path_field(case_path);
 
+    context.input_handler.window_proc = heartview_window_proc;   // WM_DPICHANGED, then the Input module's
     app.window = create_window(window_w, window_h, WINDOW_TITLE);
     if !app.window {
         fatal_error("Could not create the window.");
     }
+    ui.window_dpi = window_dpi(app.window);
 
     ok, error := renderer_init(app.window, window_w, window_h);
     if !ok {
         fatal_error(tprint("The renderer could not start:\n\n%\n\nheartview needs a Vulkan 1.1 capable GPU and driver.", error));
     }
+    if render_scale > 0  renderer_set_render_scale(render_scale);
     print("heartview: renderer on %\n", renderer_device_name());
 
-    // §6 background: #14181f (top) -> #1d2430 (bottom).
-    renderer_set_background_gradient(rgb(0x14, 0x18, 0x1f), rgb(0x1d, 0x24, 0x30));
-    ui_setup_style();
+    // §6: plain #181818 background (the clear color in render_scene), default Render_Style.
+    // §6: fonts and theme for the window's DPI scale (or --ui-scale).
+    ui_update_fonts_and_style();
+    ui_update_layout(cast(float) window_w, cast(float) window_h);
 
     build_static_scene();
-    camera_frame(*app.camera, app.heart_center, app.heart_radius, cast(float) window_w / cast(float) window_h);
-    if camera_arg.count  apply_camera_arg(camera_arg);
-
+    camera_frame(*app.camera, app.heart_center, app.heart_radius, view_home_fit());
     app_open(case_path);
+    if camera_arg.count  apply_camera_arg(camera_arg);
 
     last_time := seconds_since_init();
     while !app.quit {
@@ -194,11 +227,13 @@ main :: () {
         }
         _, _, w, h := get_dimensions(app.window, false);
         app.width, app.height = cast(s32) w, cast(s32) h;
+        ui_update_fonts_and_style();   // rebuilds only when the UI scale changed (WM_DPICHANGED)
+        ui_update_layout(cast(float) w, cast(float) h);
+        camera_set_fit(*app.camera, view_home_fit());   // a resize or a new UI scale refits the home view
 
         now := seconds_since_init();
         dt  := cast(float) (now - last_time);
         last_time = now;
-        app.frame_ms_avg = lerp(app.frame_ms_avg, dt * 1000, 0.05);
         bench_mark(.EVENTS);
 
         imgui_new_frame(dt);
@@ -207,6 +242,7 @@ main :: () {
         handle_input();
         selftest_update();
         bench_update();
+        camera_update(*app.camera, dt);   // damped follow / reset animation, before picking
         bench_mark(.INPUT);
         update_hover();
         bench_mark(.HOVER);
@@ -218,6 +254,7 @@ main :: () {
         update_hover_tube();
         bench_mark(.SCENE);
         render_scene();
+        if renderer_failure()  fatal_error(tprint("The GPU stopped rendering: %\n\nheartview has to close; unsaved changes are lost.", renderer_failure()));
         bench_mark(.RENDER);
 
         bench.current.temp_kb = cast(float) context.temporary_storage.total_bytes_occupied / 1024;
@@ -328,12 +365,16 @@ app_open :: (path: string) -> bool {
     r := *app.last_import;
     if r.ok {
         tools_reset_for_new_case(*app.tools);
-        set_status("Opened %: % stenoses, % grafts", path_filename(path), app.the_case.stenoses.count, app.the_case.grafts.count);
+        yaw, pitch := case_home_view(*app.the_case, app.heart_center);
+        camera_frame(*app.camera, app.heart_center, app.heart_radius, view_home_fit(), yaw, pitch);
+        set_current_path(path);
+        set_status("Opened %: %, %, %", path_filename(path), plural(app.the_case.stenoses.count, "stenosis", "stenoses"),
+                   plural(app.the_case.grafts.count, "graft", "grafts"), plural(app.the_case.collaterals.count, "collateral", "collaterals"));
     } else {
         set_status("Could not open %; the current case is unchanged.", path_filename(path));
     }
-    // Errors and warnings get the report window; a plain skip count only the status line.
-    app.show_import_report = r.errors.count > 0 || r.warnings.count > 0;
+    // Errors and warnings open the report; a plain skip count only links it from the footer.
+    if r.errors.count > 0 || r.warnings.count > 0  ui.open_import_report = true;
     print("heartview: open %: %, % errors, % warnings, % skipped\n", path, ifx r.ok then "ok" else "FAILED",
           r.errors.count, r.warnings.count, r.skipped_resources);
     for r.errors   print("  error: %\n", it);
@@ -344,7 +385,8 @@ app_open :: (path: string) -> bool {
 app_save :: (path: string) -> bool {
     ok, error := fhir_export_file(path, *app.the_case);
     if ok {
-        set_status("Saved %: % stenoses, % grafts", path_filename(path), app.the_case.stenoses.count, app.the_case.grafts.count);
+        set_current_path(path);
+        set_status("Exported %", path_filename(path));
     } else {
         show_error("Save failed: %", error);
         set_status("Save failed.");
@@ -353,14 +395,29 @@ app_save :: (path: string) -> bool {
     return ok;
 }
 
-path_field_text :: () -> string {
-    return trim(to_string(app.path_buffer.data));
+// Open... and Export FHIR: the native file dialogs (never in --selftest / --bench).
+app_open_dialog :: () {
+    if selftest.enabled || bench.enabled return;
+    path := file_dialog_open(app.window, "Open a FHIR R4 JSON Bundle", app.current_path);
+    if path.count  app_open(path);
+    free(path);
 }
 
-set_path_field :: (path: string) {
-    n := min(path.count, app.path_buffer.count - 1);
-    memcpy(app.path_buffer.data, path.data, n);
-    app.path_buffer[n] = 0;
+app_export_dialog :: () {
+    if selftest.enabled || bench.enabled return;
+    // Suggest <MRN>.json next to the current file, so a sample is not overwritten by default.
+    mrn := app.the_case.patient.mrn;
+    name := ifx mrn.count then tprint("%.json", mrn) else "case.json";
+    dir := path_strip_filename(app.current_path);
+    path := file_dialog_save(app.window, "Export FHIR R4 JSON Bundle", tprint("%1%2", dir, name));
+    if path.count  app_save(path);
+    free(path);
+}
+
+set_current_path :: (path: string) {
+    if path.data == app.current_path.data return;
+    free(app.current_path);
+    app.current_path = copy_string(path);
 }
 
 set_status :: (format: string, args: .. Any) {
@@ -373,6 +430,27 @@ show_error :: (format: string, args: .. Any) {
     app.error_text = sprint(format, ..args);
     app.open_error_popup = true;
 }
+
+// The arguments as UTF-8, read from the wide command line, so paths with any
+// characters (C:\TEMP\pfad_ünï\fall.json) arrive intact. Heap; lives for the program.
+command_line_arguments_utf8 :: () -> [] string {
+    count: s32;
+    wide_args := CommandLineToArgvW(GetCommandLineW(), *count);
+    if !wide_args return get_command_line_arguments();
+    defer LocalFree(wide_args);
+
+    args := NewArray(count, string);
+    for * args {
+        utf8, ok := wide_to_utf8(wide_args[it_index]);
+        it.* = ifx ok then utf8 else "";
+    }
+    return args;
+}
+
+cmdline_kernel32 :: #library,system "kernel32";
+cmdline_shell32  :: #library,system "shell32";
+GetCommandLineW    :: () -> *u16 #foreign cmdline_kernel32;
+CommandLineToArgvW :: (command_line: *u16, arg_count: *s32) -> **u16 #foreign cmdline_shell32;
 
 // The heartview folder: next to bin/ when run from there, else the source tree
 // this executable was compiled from.
@@ -388,25 +466,34 @@ default_case_path :: () -> string {
     return tprint("%1%2", app.project_dir, DEFAULT_CASE);
 }
 
-// "yaw,pitch,distance[,x,y,z]": degrees, degrees, mm, optional target in model mm.
-// Missing parts keep the framed values.
+// "yaw,pitch,distance[,x,y,z][,persp|ortho]": degrees, degrees, mm (the perspective eye
+// distance; in ortho the same visible size), an optional rotation center in model mm
+// (shown at the window center) and the projection. Missing parts keep the framed values.
 apply_camera_arg :: (text: string) {
-    parts := split(text, ",");
+    parts: [..] string;
+    parts.allocator = temp;
+    for split(text, ",") {
+        word := trim(it);
+        if word == "persp" || word == "perspective" { camera_set_perspective(*app.camera, true);  continue; }
+        if word == "ortho"                          { camera_set_perspective(*app.camera, false); continue; }
+        array_add(*parts, word);
+    }
     values: [3] float;
     have:   [3] bool;
     for parts {
         if it_index >= 3 break;
-        v, ok := string_to_float(trim(it));
+        v, ok := string_to_float(it);
         if ok { values[it_index] = v; have[it_index] = true; }
     }
-    if have[0]  app.camera.yaw   = values[0] * PI / 180;
-    if have[1]  app.camera.pitch = clamp(values[1] * PI / 180, -CAMERA_MAX_PITCH, CAMERA_MAX_PITCH);
-    if have[2]  app.camera.distance = clamp(values[2], CAMERA_MIN_DISTANCE, CAMERA_MAX_DISTANCE);
+    yaw   := ifx have[0] then values[0] * PI / 180 else app.camera.yaw;
+    pitch := ifx have[1] then values[1] * PI / 180 else app.camera.pitch;
+    camera_set_yaw_pitch(*app.camera, yaw, pitch);
+    if have[2]  camera_set_distance(*app.camera, values[2]);
     if parts.count >= 6 {
-        x, ok_x := string_to_float(trim(parts[3]));
-        y, ok_y := string_to_float(trim(parts[4]));
-        z, ok_z := string_to_float(trim(parts[5]));
-        if ok_x && ok_y && ok_z  app.camera.target = .{x, y, z};
+        x, ok_x := string_to_float(parts[3]);
+        y, ok_y := string_to_float(parts[4]);
+        z, ok_z := string_to_float(parts[5]);
+        if ok_x && ok_y && ok_z  camera_set_pivot(*app.camera, .{x, y, z});
     }
 }
 
@@ -423,11 +510,13 @@ build_static_scene :: () {
     start := seconds_since_init();
     anatomy_init();
 
+    array_reset_keeping_memory(*app.silhouette_points);
     build_myocardium_mesh(*app.scratch);
     lo := Vector3.{ FLOAT32_MAX,  FLOAT32_MAX,  FLOAT32_MAX};
     hi := Vector3.{-FLOAT32_MAX, -FLOAT32_MAX, -FLOAT32_MAX};
     grow :: (m: *Mesh_Data) #expand {
         for m.vertices {
+            if it_index % 16 == 0  array_add(*app.silhouette_points, it.position);
             lo.x = min(lo.x, it.position.x); lo.y = min(lo.y, it.position.y); lo.z = min(lo.z, it.position.z);
             hi.x = max(hi.x, it.position.x); hi.y = max(hi.y, it.position.y); hi.z = max(hi.z, it.position.z);
         }
@@ -435,34 +524,97 @@ build_static_scene :: () {
     grow(*app.scratch);
     app.myocardium = mesh_upload(*app.scratch);
 
-    build_great_vessels_mesh(*app.scratch);
-    grow(*app.scratch);
-    app.great_vessels = mesh_upload(*app.scratch);
-
-    collect_pick_capsules(*app.capsules);
+    for * app.great_vessels {
+        build_great_vessel_mesh(cast(Great_Vessel) it_index, *app.scratch);
+        grow(*app.scratch);
+        it.* = mesh_upload(*app.scratch);
+    }
 
     app.heart_center = (lo + hi) * 0.5;
     app.heart_radius = length(hi - lo) * 0.5 * 0.85;   // the box corners are empty space
-    print("heartview: static scene built in % ms (% pick capsules)\n",
-          formatFloat((seconds_since_init() - start) * 1000, trailing_width = 0), app.capsules.count);
+    print("heartview: static scene built in % ms\n", formatFloat((seconds_since_init() - start) * 1000, trailing_width = 0));
 }
 
-// Perfusion and the coronary / graft meshes follow the Case revision.
+// Perfusion, the pick capsules, the coronary meshes and the per-object meshes (stenosis
+// rings, grafts, collaterals) follow the Case revision (dominance, findings) and the
+// perfusion overlay toggle. Only the meshes whose inputs changed are rebuilt, so
+// dragging a slider or a graft handle in a case with hundreds of findings stays
+// cheap: the coronary segments the edit reaches and the edited finding (a stenosis
+// ring also follows the other lesions on its vessel).
 sync_scene :: () {
-    if app.scene_built && app.scene_revision == app.the_case.revision return;
+    if app.scene_built && app.scene_revision == app.the_case.revision && app.scene_overlay == ui.show_perfusion return;
     app.scene_built    = true;
     app.scene_revision = app.the_case.revision;
+    app.scene_overlay  = ui.show_perfusion;
     app.scene_builds  += 1;
+    c := *app.the_case;
 
-    tools_validate(*app.tools, *app.the_case);
-    analyze_perfusion(*app.the_case, *app.perf);
+    anatomy_set_dominance(c.dominance);
+    collect_pick_capsules(*app.capsules, c);
+    tools_validate(*app.tools, c);
+    analyze_perfusion(c, *app.perf);
 
-    build_coronary_mesh(*app.the_case, app.perf, *app.scratch);
-    upload_or_update(*app.coronary, *app.has_coronary, *app.scratch);
+    app.coronary_segment_builds += coronary_tubes_update(*app.coronary_tubes, c, app.perf, perfusion_overlay = ui.show_perfusion);
+    for * app.coronary_tubes.segments {
+        if it.changed  upload_or_update(*app.coronary[it_index], *app.has_coronary[it_index], *it.mesh);
+    }
 
-    build_graft_mesh(*app.the_case, *app.scratch);
-    app.has_grafts = app.scratch.indices.count > 0;
-    if app.has_grafts  upload_or_update(*app.grafts, *app.has_grafts_mesh, *app.scratch);
+    // One mesh per finding. A mesh with an unchanged key is kept as it is; a changed
+    // one is rebuilt into the same GPU mesh; the meshes of findings that are gone (or
+    // now empty, off the dominance) are freed.
+    previous: [..] Object_Mesh;
+    previous.allocator = temp;
+    array_copy(*previous, app.objects);
+    array_reset_keeping_memory(*app.objects);
+    add_object :: (kind: Selection_Kind, id: u32, index: int, base: int, key: u64, build: Code) #expand {
+        object_id := ifx index < OBJECT_PER_KIND then cast(u16) (base + index) else 0;
+        old: *Object_Mesh;
+        for * previous  if it.kind == kind && it.id == id { old = it; break; }
+        if old && old.key == key {
+            array_add(*app.objects, .{old.mesh, kind, id, object_id, key});
+            old.kind = .NONE;
+            return;
+        }
+        #insert build;
+        app.object_builds += 1;
+        if app.scratch.indices.count == 0 return;
+        h: Mesh_Handle;
+        if old {
+            h = old.mesh;
+            old.kind = .NONE;
+            mesh_update(h, *app.scratch);
+        } else {
+            h = mesh_upload(*app.scratch);
+        }
+        array_add(*app.objects, .{h, kind, id, object_id, key});
+    }
+    ring_keys: [..] u64;
+    ring_keys.allocator = temp;
+    stenosis_ring_keys(c, *ring_keys);
+    for c.stenoses {
+        add_object(.STENOSIS, it.id, it_index, OBJECT_RING_BASE, ring_keys[it_index], #code build_stenosis_ring_mesh(c, *app.scratch, only_id = it.id));
+    }
+    for c.grafts {
+        add_object(.GRAFT, it.id, it_index, OBJECT_GRAFT_BASE, graft_mesh_key(c, it), #code build_graft_mesh(c, *app.scratch, only_id = it.id));
+    }
+    for c.collaterals {
+        add_object(.COLLATERAL, it.id, it_index, OBJECT_COLLATERAL_BASE, collateral_mesh_key(c, it), #code build_collateral_mesh(c, *app.scratch, only_id = it.id));
+    }
+    for previous  if it.kind != .NONE  mesh_free(it.mesh);
+
+    // Callout anchors: the midpoint of each graft and collateral of the dominance.
+    array_reset_keeping_memory(*app.callout_anchors);
+    curve: [..] Vector3;
+    curve.allocator = temp;
+    for c.grafts {
+        if !segment_exists(it.target_segment, c.dominance) continue;
+        graft_curve(c, it, 33, *curve);
+        if curve.count  array_add(*app.callout_anchors, .{.GRAFT, it.id, curve[curve.count / 2]});
+    }
+    for c.collaterals {
+        collateral_curve(c, it, 33, *curve);
+        if curve.count  array_add(*app.callout_anchors, .{.COLLATERAL, it.id, curve[curve.count / 2]});
+    }
 }
 
 upload_or_update :: (h: *Mesh_Handle, exists: *bool, m: *Mesh_Data) {
@@ -474,140 +626,164 @@ upload_or_update :: (h: *Mesh_Handle, exists: *bool, m: *Mesh_Data) {
     }
 }
 
-// §6 hover: the hovered segment's tube is redrawn slightly larger with tint 1.3.
+object_mesh :: (kind: Selection_Kind, id: u32) -> *Object_Mesh {
+    for * app.objects  if it.kind == kind && it.id == id  return it;
+    return null;
+}
+
+// §6 hover: the hovered segment's tube is redrawn slightly larger and outlined cyan.
 update_hover_tube :: () {
-    s := ifx app.hover.hit && !app.hover.is_aorta then app.hover.segment else .NONE;
-    if app.gesture == .HANDLE_DRAG || app.gesture == .PAN || (app.gesture == .ORBIT_OR_CLICK && app.gesture_moved)  s = .NONE;
+    s := ifx app.hover.hit && capsule_hit_is_segment(app.hover) then app.hover.segment else .NONE;
+    if app.gesture == .HANDLE_DRAG || app.gesture == .PAN || (app.gesture == .ROTATE_OR_CLICK && app.gesture_moved)  s = .NONE;
     if s == .NONE {
         app.hover_tube_segment = .NONE;
         return;
     }
     app.hover_tube_segment = s;
     tube := *app.hover_tubes[cast(int) s];
-    if tube.built && tube.revision == app.the_case.revision return;
+    if tube.built && tube.revision == app.the_case.revision && tube.overlay == ui.show_perfusion return;
     tube.built    = true;
     tube.revision = app.the_case.revision;
+    tube.overlay  = ui.show_perfusion;
     app.hover_tube_builds += 1;
 
-    build_segment_highlight(*app.the_case, s, app.perf[cast(int) s], *app.scratch);
+    base := ifx ui.show_perfusion then perfusion_color(app.perf[cast(int) s]) else CORONARY_VESSEL_COLOR;
+    build_segment_highlight_mesh(*app.the_case, s, base, *app.scratch);
     upload_or_update(*tube.mesh, *tube.exists, *app.scratch);
 }
 
-build_segment_highlight :: (c: *Case, s: Segment, state: Perfusion_State, out: *Mesh_Data) {
-    mesh_reset(out);
-    cl := centerline(s);
-    if !cl || !cl.built return;
-    base := perfusion_color(state);
-    n := max(24, cast(int) (cl.length_mm / 0.5));
-    rings: [..] Tube_Ring;
-    rings.allocator = temp;
-    for i: 0..n {
-        t := cast(float) i / cast(float) n;
-        p := segment_sample(s, t);
-        color := base;
-        for st: c.stenoses {
-            if st.segment != s continue;
-            d := abs(t - st.t) * cl.length_mm;
-            reach := max(st.length_mm, 0.5);
-            if d >= reach continue;
-            u := 1 - d / reach;
-            color = lerp(color, severity_band_color(severity_band(st.severity_pct)), u * u * (3 - 2 * u));
-        }
-        array_add(*rings, .{p, stenosed_radius(c, s, t) + 0.15, color});
-    }
-    tube_sweep(out, rings, 12, cap_start = true, cap_end = true);
+capsule_hit_is_segment :: (hit: Pick_Hit) -> bool {
+    return !hit.is_aorta && hit.graft_id == 0 && hit.collateral_id == 0 && hit.segment != .NONE;
 }
 
-current_matrices :: () -> view: Matrix4, proj: Matrix4 {
-    aspect := ifx app.height > 0 then cast(float) app.width / cast(float) app.height else 1.0;
-    return camera_view(app.camera), camera_projection(app.camera, aspect);
+// The 3D viewport is ui.view, not the whole window: the camera works in viewport
+// pixels with the viewport's aspect, and the projection given to the renderer maps
+// that rectangle into the full-window framebuffer (the panels cover the rest).
+
+view_aspect :: () -> float {
+    return ui.view.w / max(ui.view.h, 1);
 }
 
+// View and projection of the viewport alone (its own NDC).
+view_matrices :: () -> view: Matrix4, proj: Matrix4 {
+    return camera_view(app.camera), camera_projection(app.camera, view_aspect());
+}
+
+// The viewport projection, placed into the window's NDC.
+window_projection :: () -> Matrix4 {
+    _, proj := view_matrices();
+    W := max(cast(float) app.width, 1);
+    H := max(cast(float) app.height, 1);
+    v := ui.view;
+    place := Matrix4_Identity;
+    place._11 = v.w / W;
+    place._14 = (2 * v.x + v.w) / W - 1;
+    place._22 = v.h / H;
+    place._24 = 1 - (2 * v.y + v.h) / H;
+    return place * proj;
+}
+
+// Window pixel -> world ray through it.
 mouse_ray :: (x: float, y: float) -> Ray {
-    view, proj := current_matrices();
-    return screen_to_ray(x, y, cast(float) app.width, cast(float) app.height, view, proj);
+    view, proj := view_matrices();
+    return screen_to_ray(x - ui.view.x, y - ui.view.y, ui.view.w, ui.view.h, view, proj);
+}
+
+// World point -> window pixel. visible is false behind the camera.
+project_to_window :: (p: Vector3) -> Vector2, visible: bool {
+    view, proj := view_matrices();
+    q, visible := world_to_screen(p, ui.view.w, ui.view.h, view, proj);
+    return q + Vector2.{ui.view.x, ui.view.y}, visible;
+}
+
+in_view :: (x: float, y: float) -> bool {
+    v := ui.view;
+    return x >= v.x && y >= v.y && x < v.x + v.w && y < v.y + v.h;
 }
 
 render_scene :: () {
-    view, proj := current_matrices();
     fv: Frame_View;
-    fv.view       = view;
-    fv.proj       = proj;
+    fv.view       = camera_view(app.camera);
+    fv.proj       = window_projection();
     fv.camera_pos = camera_eye(app.camera);
     fv.light_dir  = camera_light_dir(app.camera);
+    fv.viewport   = .{ui.view.x, ui.view.y, ui.view.w, ui.view.h};   // only the 3D viewport is rendered
 
-    if !begin_frame(fv, rgb(0x14, 0x18, 0x1f)) {
+    if !begin_frame(fv, rgb(0x18, 0x18, 0x18)) {   // §6 background
         sleep_milliseconds(10);   // minimized
         return;
     }
 
+    // §6 look: opaque myocardium; vessels, rings, grafts and collaterals as XRAY so the
+    // posterior ones show through it. Object ids: one per outlined object.
     WHITE :: Vector4.{1, 1, 1, 1};
-    draw_mesh(app.great_vessels, Matrix4_Identity, WHITE, .OPAQUE);
-    if app.has_coronary  draw_mesh(app.coronary, Matrix4_Identity, WHITE, .OPAQUE);
-    if app.has_grafts    draw_mesh(app.grafts,   Matrix4_Identity, WHITE, .OPAQUE);
-    if app.hover_tube_segment != .NONE && app.hover_tubes[cast(int) app.hover_tube_segment].exists {
-        draw_mesh(app.hover_tubes[cast(int) app.hover_tube_segment].mesh, Matrix4_Identity, .{1.3, 1.3, 1.3, 1}, .OPAQUE);
+    draw_mesh(app.myocardium, Matrix4_Identity, WHITE, .OPAQUE, OBJECT_MYOCARDIUM);
+    for app.great_vessels  draw_mesh(it, Matrix4_Identity, WHITE, .OPAQUE, cast(u16) (OBJECT_GREAT_VESSELS + it_index));
+    for app.coronary  if app.has_coronary[it_index]  draw_mesh(it, Matrix4_Identity, WHITE, .XRAY, OBJECT_CORONARY);
+    for app.objects  draw_mesh(it.mesh, Matrix4_Identity, WHITE, .XRAY, it.object_id);
+
+    // Highlights: the selection glows; the hovered finding (3D, card or callout) and the
+    // hovered segment get a cyan outline.
+    ts := *app.tools;
+    selected := object_mesh(ts.selection_kind, ts.selection_id);
+    if selected  highlight_object(selected.object_id, LOOK_HIGHLIGHT_CYAN, glow = true);
+    hovered_kind, hovered_id := app.hover_finding.kind, app.hover_finding.id;
+    if ui.hover_card.kind != .NONE  hovered_kind, hovered_id = ui.hover_card.kind, ui.hover_card.id;
+    if app.hover.graft_id       hovered_kind, hovered_id = Selection_Kind.GRAFT, app.hover.graft_id;
+    if app.hover.collateral_id  hovered_kind, hovered_id = Selection_Kind.COLLATERAL, app.hover.collateral_id;
+    hovered := object_mesh(hovered_kind, hovered_id);
+    if hovered && hovered != selected  highlight_object(hovered.object_id, LOOK_HIGHLIGHT_CYAN, glow = false);
+    if app.hover_tube_segment != .NONE && app.hover_tubes[cast(int) app.hover_tube_segment].exists && app.hover_finding.kind == .NONE {
+        draw_mesh(app.hover_tubes[cast(int) app.hover_tube_segment].mesh, Matrix4_Identity, WHITE, .XRAY, OBJECT_HOVER);
+        highlight_object(OBJECT_HOVER, LOOK_HIGHLIGHT_CYAN, glow = false);
     }
-    // The myocardium vertex color already carries alpha 0.30.
-    draw_mesh(app.myocardium, Matrix4_Identity, WHITE, .TRANSLUCENT);
 
     draw_overlay_lines();
     end_frame();
 }
 
-// Selection rings, the pending SVG/RADIAL source and the hovered object, drawn on top.
+// Object ids for draw_mesh / highlight_object (src/render/render.jai header).
+OBJECT_MYOCARDIUM       :: 1;
+OBJECT_CORONARY         :: 3;
+OBJECT_HOVER            :: 5;
+OBJECT_GREAT_VESSELS    :: 10;     // 10 .. 10 + GREAT_VESSEL_COUNT - 1, one per Great_Vessel
+OBJECT_RING_BASE        :: 100;    // + index in Case.stenoses
+OBJECT_GRAFT_BASE       :: 1100;   // + index in Case.grafts
+OBJECT_COLLATERAL_BASE  :: 2100;   // + index in Case.collaterals
+OBJECT_PER_KIND         :: 1000;   // more than this share automatic ids (no highlight)
+LOOK_HIGHLIGHT_CYAN     :: Vector4.{0.35, 0.90, 1.00, 1};   // brighter than the #19c3d3 graft fill
+
+// Pending tool clicks, drawn on top: the SVG/RADIAL proximal anastomosis and the
+// collateral donor point, each with a rubber band toward the cursor.
 draw_overlay_lines :: () {
+    ts := *app.tools;
+    p: Vector3;
+    if ts.tool == .ADD_GRAFT && ts.has_pending_source            p = ts.pending_source;
+    else if ts.tool == .ADD_COLLATERAL && ts.has_pending_donor   p = ts.pending_donor_point;
+    else return;
+
     _, right, up := camera_basis(app.camera);
     lines: [..] Vector3;
     lines.allocator = temp;
-
-    ring :: (center: Vector3, radius: float) #expand {
-        SIDES :: 32;
-        for i: 0..SIDES - 1 {
-            a0 := cast(float) i       / SIDES * TAU;
-            a1 := cast(float) (i + 1) / SIDES * TAU;
-            array_add(*lines, center + (right * cos(a0) + up * sin(a0)) * radius);
-            array_add(*lines, center + (right * cos(a1) + up * sin(a1)) * radius);
+    SIDES :: 32;
+    radius := 3.0;
+    for i: 0..SIDES - 1 {
+        a0 := cast(float) i       / SIDES * TAU;
+        a1 := cast(float) (i + 1) / SIDES * TAU;
+        array_add(*lines, p + (right * cos(a0) + up * sin(a0)) * radius);
+        array_add(*lines, p + (right * cos(a1) + up * sin(a1)) * radius);
+    }
+    array_add(*lines, p - right * 5, p + right * 5, p - up * 5, p + up * 5);
+    if app.mouse_in_view {
+        ray := mouse_ray(app.mouse_x, app.mouse_y);
+        forward := camera_basis(app.camera);
+        denom := dot(ray.dir, forward);
+        if denom > 0.0001 {
+            d := dot(p - ray.origin, forward) / denom;
+            array_add(*lines, p, ray.origin + ray.dir * d);
         }
     }
-
-    ts := *app.tools;
-    if ts.selection_kind == .STENOSIS {
-        s := case_find_stenosis(*app.the_case, ts.selection_id);
-        if s  ring(stenosis_position(s), 6);
-    } else if ts.selection_kind == .GRAFT {
-        g := case_find_graft(*app.the_case, ts.selection_id);
-        if g  ring(graft_handle_position(g), GRAFT_HANDLE_RADIUS + 3);
-    }
-    if lines.count  draw_lines(lines, .{1, 0.85, 0.35, 1});
-
-    lines.count = 0;
-    if app.hover_object.kind == .STENOSIS {
-        s := case_find_stenosis(*app.the_case, app.hover_object.id);
-        if s  ring(stenosis_position(s), 4.5);
-    } else if app.hover_object.kind == .GRAFT {
-        g := case_find_graft(*app.the_case, app.hover_object.id);
-        if g  ring(graft_handle_position(g), GRAFT_HANDLE_RADIUS + 1.5);
-    }
-    if lines.count  draw_lines(lines, .{1, 1, 1, 0.7});
-
-    if ts.tool == .ADD_GRAFT && ts.has_pending_source {
-        lines.count = 0;
-        p := ts.pending_source;
-        ring(p, 3);
-        array_add(*lines, p - right * 5, p + right * 5, p - up * 5, p + up * 5);
-        // Rubber band toward the cursor at the source's depth.
-        if app.mouse_in_view {
-            ray := mouse_ray(app.mouse_x, app.mouse_y);
-            forward := camera_basis(app.camera);
-            denom := dot(ray.dir, forward);
-            if denom > 0.0001 {
-                s := dot(p - ray.origin, forward) / denom;
-                array_add(*lines, p, ray.origin + ray.dir * s);
-            }
-        }
-        draw_lines(lines, GRAFT_VENOUS_COLOR);
-    }
+    draw_lines(lines, GRAFT_COLOR);
 }
 
 // ---------------------------------------------------------------------------
@@ -622,7 +798,7 @@ handle_input :: () {
     }
     ui_mouse := imgui_wants_mouse();
     ui_keys  := imgui_wants_keyboard();
-    inside := app.mouse_x >= 0 && app.mouse_y >= 0 && app.mouse_x < cast(float) app.width && app.mouse_y < cast(float) app.height;
+    inside := in_view(app.mouse_x, app.mouse_y);
     app.mouse_in_view = (inside && !ui_mouse) || synthetic;
 
     for events_this_frame {
@@ -630,7 +806,7 @@ handle_input :: () {
 
         if it.type == .MOUSE_WHEEL && !ui_mouse && inside {
             typical := ifx it.typical_wheel_delta then it.typical_wheel_delta else 120;
-            camera_zoom(*app.camera, cast(float) it.wheel_delta / cast(float) typical);
+            app_zoom_at(cast(float) it.wheel_delta / cast(float) typical, app.mouse_x, app.mouse_y);
         }
 
         if it.type != .KEYBOARD continue;
@@ -668,16 +844,19 @@ handle_input :: () {
 
 app_key :: (key: Key_Code, ctrl: bool) {
     if ctrl {
-        if key == cast(Key_Code) #char "S"  app_save(path_field_text());
-        if key == cast(Key_Code) #char "O"  app_open(path_field_text());
+        if key == cast(Key_Code) #char "S"  app_export_dialog();
+        if key == cast(Key_Code) #char "O"  app_open_dialog();
         return;
     }
     if key == {
         case cast(Key_Code) #char "1"; tools_set_tool(*app.tools, .SELECT);
         case cast(Key_Code) #char "2"; tools_set_tool(*app.tools, .ADD_STENOSIS);
         case cast(Key_Code) #char "3"; tools_set_tool(*app.tools, .ADD_GRAFT);
+        case cast(Key_Code) #char "4"; tools_set_tool(*app.tools, .ADD_COLLATERAL);
+        case cast(Key_Code) #char "P";
+            camera_toggle_projection(*app.camera);
         case cast(Key_Code) #char "F";
-            camera_frame(*app.camera, app.heart_center, app.heart_radius, cast(float) app.width / max(cast(float) app.height, 1));
+            camera_frame(*app.camera, app.heart_center, app.heart_radius, view_home_fit());
         case .DELETE;
             if app.tools.selection_kind != .NONE  tools_delete_selected(*app.tools, *app.the_case);
         case .ESCAPE;
@@ -686,7 +865,13 @@ app_key :: (key: Key_Code, ctrl: bool) {
     }
 }
 
-// The gesture entry points. Real mouse input and --selftest both come through here.
+// Wheel zoom toward the cursor (window pixels).
+app_zoom_at :: (steps: float, x: float, y: float) {
+    camera_zoom_at(*app.camera, steps, x - ui.view.x, y - ui.view.y, ui.view.w, ui.view.h);
+}
+
+// The gesture entry points, in window pixels. Real mouse input and --selftest both
+// come through here.
 app_mouse_down :: (button: Mouse_Button, x: float, y: float) {
     if app.gesture != .NONE return;
     app.gesture_button = button;
@@ -695,7 +880,7 @@ app_mouse_down :: (button: Mouse_Button, x: float, y: float) {
     app.gesture_moved = false;
     if button == .LEFT {
         if tools_begin_drag(*app.tools, *app.the_case, mouse_ray(x, y))  app.gesture = .HANDLE_DRAG;
-        else                                                            app.gesture = .ORBIT_OR_CLICK;
+        else                                                            app.gesture = .ROTATE_OR_CLICK;
     } else {
         app.gesture = .PAN;
     }
@@ -710,11 +895,15 @@ app_mouse_move :: (x: float, y: float) {
     if !app.gesture_moved {
         if abs(x - app.press_x) > CLICK_SLOP_PX || abs(y - app.press_y) > CLICK_SLOP_PX  app.gesture_moved = true;
     }
+    v := ui.view;
     if app.gesture == {
-        case .ORBIT_OR_CLICK;
-            if app.gesture_moved  camera_rotate(*app.camera, dx, dy);
+        case .ROTATE_OR_CLICK;
+            if app.gesture_moved {
+                if !app.camera.dragging  camera_drag_begin(*app.camera, app.press_x - v.x, app.press_y - v.y, v.w, v.h);
+                camera_drag_to(*app.camera, x - v.x, y - v.y);
+            }
         case .PAN;
-            camera_pan(*app.camera, dx, dy, cast(float) app.height);
+            camera_pan(*app.camera, dx, dy, v.h);
         case .HANDLE_DRAG;
             tools_drag(*app.tools, *app.the_case, app.capsules, mouse_ray(x, y));
     }
@@ -723,27 +912,49 @@ app_mouse_move :: (x: float, y: float) {
 app_mouse_up :: (button: Mouse_Button, x: float, y: float) {
     if app.gesture == .NONE || button != app.gesture_button return;
     app_mouse_move(x, y);
-    if app.gesture == .ORBIT_OR_CLICK && !app.gesture_moved {
+    if app.gesture == .ROTATE_OR_CLICK && !app.gesture_moved {
         tools_click(*app.tools, *app.the_case, app.capsules, mouse_ray(x, y));
+        camera_check_double_click(x, y);
     }
+    if app.gesture == .ROTATE_OR_CLICK  camera_drag_end(*app.camera);
     if app.gesture == .HANDLE_DRAG  tools_end_drag(*app.tools);
     app.gesture = .NONE;
 }
 
+// §7: a double-click on empty space (no vessel, marker or heart under the cursor)
+// animates the camera back to the anterior home view.
+DOUBLE_CLICK_SECONDS :: 0.4;
+DOUBLE_CLICK_SLOP_PX :: 6.0;
+last_click: struct { time: float64 = -100; x, y: float; empty: bool; };
+
+camera_check_double_click :: (x: float, y: float) {
+    ray := mouse_ray(x, y);
+    hit_sphere := ray_sphere(ray, app.heart_center, app.heart_radius * 0.8);
+    empty := !hit_sphere && !pick_capsules(ray, app.capsules).hit && pick_case_object(ray, *app.the_case).kind == .NONE;
+    now := seconds_since_init();
+    double := empty && last_click.empty && now - last_click.time < DOUBLE_CLICK_SECONDS &&
+              abs(x - last_click.x) < DOUBLE_CLICK_SLOP_PX && abs(y - last_click.y) < DOUBLE_CLICK_SLOP_PX;
+    if double {
+        camera_reset(*app.camera, app.heart_center, app.heart_radius, view_home_fit());
+        last_click.time = -100;   // a third click starts over
+        return;
+    }
+    last_click = .{now, x, y, empty};
+}
+
 update_hover :: () {
     app.hover = .{};
-    app.hover_object = .{};
+    app.hover_finding = .{};
     if !app.mouse_in_view && !selftest.enabled return;
-    if app.gesture == .PAN || app.gesture == .HANDLE_DRAG || (app.gesture == .ORBIT_OR_CLICK && app.gesture_moved) return;
+    if app.gesture == .PAN || app.gesture == .HANDLE_DRAG || (app.gesture == .ROTATE_OR_CLICK && app.gesture_moved) return;
     ray := mouse_ray(app.mouse_x, app.mouse_y);
     filter := Pick_Filter.ANY;
-    if app.tools.tool == .ADD_STENOSIS  filter = .CORONARY;
+    if app.tools.tool == .ADD_STENOSIS || app.tools.tool == .ADD_COLLATERAL  filter = .CORONARY;
     if app.tools.tool == .ADD_GRAFT {
-        needs_aorta := !graft_kind_is_in_situ(app.tools.graft_kind) && !app.tools.has_pending_source;
-        filter = ifx needs_aorta then .AORTA else .CORONARY;
+        filter = ifx tools_graft_needs_aorta(*app.tools) then .AORTA else .CORONARY;
     }
     app.hover = pick_capsules(ray, app.capsules, filter);
-    if app.tools.tool == .SELECT  app.hover_object = pick_case_object(ray, *app.the_case);
+    if app.tools.tool == .SELECT  app.hover_finding = pick_selectable(ray, *app.the_case, app.capsules);
 }
 
 // ---------------------------------------------------------------------------
@@ -756,6 +967,40 @@ rgb :: (r: int, g: int, b: int) -> Vector4 {
 case_copy :: (dst: *Case, src: *Case) {
     case_reset(dst);
     case_set_patient(dst, src.patient);
-    for src.stenoses  case_add_stenosis(dst, it);
-    for src.grafts    case_add_graft(dst, it);
+    case_set_dominance(dst, src.dominance);
+    for src.stenoses     case_add_stenosis(dst, it);
+    for src.grafts       case_add_graft(dst, it);
+    for src.collaterals  case_add_collateral(dst, it);
 }
+
+// ---------------------------------------------------------------------------
+// Per-monitor DPI (DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2). Window sizes are physical pixels; the UI scale follows the
+// DPI of the monitor the window is on. Moving to a monitor with another DPI sends
+// WM_DPICHANGED: the window takes the size Windows suggests for the new DPI, and the
+// next frame rebuilds the UI fonts at the new scale (ui_update_fonts_and_style); the
+// renderer picks the DPI up when it recreates the swapchain for the new size.
+
+dpi_init :: () {
+    if !SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)  SetProcessDPIAware();
+}
+
+window_dpi :: (window: HWND) -> u32 {
+    dpi := GetDpiForWindow(window);
+    return ifx dpi > 0 then dpi else 96;
+}
+
+heartview_window_proc :: (hwnd: HWND, message: u32, wParam: WPARAM, lParam: LPARAM) -> s64 #c_call {
+    if message == WM_DPICHANGED {
+        if hwnd == app.window  ui.window_dpi = cast(u32) (wParam & 0xFFFF);
+        rect := cast(*RECT) lParam;   // the suggested window rectangle at the new DPI
+        SetWindowPos(hwnd, null, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
+    return MyWindowProc(hwnd, message, wParam, lParam);
+}
+
+#scope_file
+
+dpi_user32 :: #library,system "user32";
+SetProcessDpiAwarenessContext :: (value: DPI_AWARENESS_CONTEXT) -> BOOL #foreign dpi_user32;
+GetDpiForWindow :: (hwnd: HWND) -> u32 #foreign dpi_user32;

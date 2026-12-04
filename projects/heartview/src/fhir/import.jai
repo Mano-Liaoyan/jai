@@ -5,17 +5,27 @@
 // are no errors. Warnings do not make the import fail.
 //
 // skipped_resources counts every resource in the bundle that did not become
-// part of the Case: unknown resource types, Observations without the stenosis
-// code, ServiceRequests without the graft code, extra Patients, and findings
-// rejected with a warning (bad segment, unresolved subject, missing value...).
+// part of the Case: unknown resource types, Observations that are not a
+// stenosis, collateral or dominance finding, ServiceRequests without the graft
+// code, extra Patients, extra or unreadable dominance Observations, and
+// findings rejected with a warning (a missing or non-SYNTAX segment, another
+// patient's subject, a missing value...). A finding on a segment the case's
+// dominance lacks is kept, with a warning (segment_from_concept).
+//
+// Dominance is read first (in a pre-pass), so findings can be checked against
+// it wherever the dominance Observation sits in the bundle. Without one the
+// Case is right-dominant, with a warning.
 //
 // Import_Result owns its strings (heap); release them with import_result_free.
 
 #import "File";
 
 FHIR_CS_FINDING   :: "http://heartview.local/fhir/CodeSystem/finding";
-FHIR_CS_SEGMENT   :: "http://heartview.local/fhir/CodeSystem/scct-segment";
+FHIR_CS_SEGMENT   :: "http://heartview.local/fhir/CodeSystem/syntax-segment";
 FHIR_CS_GRAFT     :: "http://heartview.local/fhir/CodeSystem/graft-kind";
+FHIR_CS_GRAFT_CONFIGURATION :: "http://heartview.local/fhir/CodeSystem/graft-configuration";   // in-situ | free (LIMA / RIMA)
+FHIR_CS_COLLATERAL_FLOW :: "http://heartview.local/fhir/CodeSystem/collateral-flow";
+FHIR_CS_DOMINANCE       :: "http://heartview.local/fhir/CodeSystem/coronary-dominance";
 FHIR_EXT_SOURCE   :: "http://heartview.local/fhir/StructureDefinition/graft-source-point";
 FHIR_EXT_TARGET_T :: "http://heartview.local/fhir/StructureDefinition/graft-target-position";
 FHIR_UCUM         :: "http://unitsofmeasure.org";
@@ -24,6 +34,14 @@ FHIR_CODE_STENOSIS        :: "coronary-stenosis";
 FHIR_CODE_STENOSIS_LENGTH :: "stenosis-length";
 FHIR_CODE_POSITION        :: "segment-position";
 FHIR_CODE_GRAFT           :: "cabg-graft";
+FHIR_CODE_COLLATERAL      :: "coronary-collateral";
+FHIR_CODE_COLLATERAL_FROM :: "collateral-from";
+FHIR_CODE_COLLATERAL_TO   :: "collateral-to";
+FHIR_CODE_COLLATERAL_FROM_POSITION :: "collateral-from-position";
+FHIR_CODE_COLLATERAL_TO_POSITION   :: "collateral-to-position";
+FHIR_CODE_COLLATERAL_FLOW :: "collateral-flow";
+FHIR_CODE_RENTROP         :: "rentrop-grade";
+FHIR_CODE_DOMINANCE       :: "coronary-dominance";
 
 FHIR_DEFAULT_POSITION :: 0.5;   // used when a finding has no position
 
@@ -154,11 +172,26 @@ import_bundle :: (root: *Json_Value, tmp: *Case, result: *Import_Result) {
     }
     if !state.has_patient warn(*state, "the Bundle has no Patient resource");
 
+    // Pass 1b: dominance, so findings can be checked against it in any order.
+    has_dominance := false;
+    for entry: entries.array {
+        resource := json_object_get(entry, "resource");
+        if json_get_string(resource, "resourceType") != "Observation" continue;
+        if !has_code(json_object_get(resource, "code"), FHIR_CS_FINDING, FHIR_CODE_DOMINANCE) continue;
+        label := resource_label(resource, it_index);
+        if has_dominance {
+            skip(*state, "% is an additional coronary-dominance Observation; only the first one is used", label);
+            continue;
+        }
+        if import_dominance(*state, resource, label)  has_dominance = true;
+    }
+    if !has_dominance warn(*state, "the Bundle has no coronary-dominance Observation; assuming right dominance");
+
     // Pass 2: findings in bundle order.
     for entry: entries.array {
         resource := json_object_get(entry, "resource");
         if !resource || resource.type != .OBJECT {
-            warn(*state, "entry % has no resource object; ignored", it_index);
+            skip(*state, "entry % has no resource object; skipped", it_index);
             continue;
         }
         type := json_get_string(resource, "resourceType");
@@ -166,7 +199,11 @@ import_bundle :: (root: *Json_Value, tmp: *Case, result: *Import_Result) {
         if type == {
             case "Patient";
                 if it_index != patient_entry  skip(*state, "% is an additional Patient; only the first one is imported", label);
-            case "Observation";    import_stenosis(*state, resource, label);
+            case "Observation";
+                code := json_object_get(resource, "code");
+                if has_code(code, FHIR_CS_FINDING, FHIR_CODE_DOMINANCE)  continue;   // handled in pass 1b
+                if has_code(code, FHIR_CS_FINDING, FHIR_CODE_COLLATERAL) import_collateral(*state, resource, label);
+                else                                                     import_stenosis(*state, resource, label);
             case "ServiceRequest"; import_graft(*state, resource, label);
             case;                  state.result.skipped_resources += 1;   // unknown or irrelevant type
         }
@@ -248,25 +285,34 @@ has_code :: (concept: *Json_Value, system: string, code: string) -> bool {
     return false;
 }
 
-// Rejects (with a warning, counted as skipped) anything that is not a built
-// segment: missing, non-numeric, outside 1..18, or 15/18 (left-dominant only).
-segment_from_resource :: (state: *Import_State, resource: *Json_Value, label: string) -> Segment, bool {
-    code, found := find_code(json_object_get(resource, "bodySite"), FHIR_CS_SEGMENT);
+// Rejects (with a warning, counted as skipped) anything that is not a SYNTAX
+// segment: missing or an unknown code. A segment the case's dominance lacks (15 in
+// right dominance, 4/16 in left dominance) is kept with a warning: the finding stays
+// in the Case, isn't drawn or picked, exports as usual and shows again when the
+// dominance is switched. `what` names the element in the warnings ("bodySite",
+// "collateral-from").
+segment_from_concept :: (state: *Import_State, concept: *Json_Value, label: string, what: string) -> Segment, bool {
+    code, found := find_code(concept, FHIR_CS_SEGMENT);
     if !found {
-        skip(state, "% has no SCCT segment in bodySite; skipped", label);
+        skip(state, "% has no SYNTAX segment in %; skipped", label, what);
         return .NONE, false;
     }
-    number, ok, remainder := string_to_int(code);
-    if !ok || remainder.count || number < 1 || number > 18 {
-        skip(state, "% has segment code \"%\", which is not an SCCT segment (1-18); skipped", label, code);
+    segment, ok := segment_from_code(code);
+    if !ok {
+        skip(state, "% has segment code \"%\" in %, which is not a SYNTAX segment; skipped", label, code, what);
         return .NONE, false;
     }
-    segment := cast(Segment) number;
-    if segment == .L_PDA || segment == .L_PLB {
-        skip(state, "% is on segment % (%), which is not built in v1 (left-dominant only); skipped", label, number, segment_name(segment));
-        return .NONE, false;
+    dominance := state.tmp.dominance;
+    if !segment_exists(segment, dominance) {
+        warn(state, "% is on segment % (%), which is not shown in % dominance; kept",
+             label, segment_code(segment), segment_name(segment), dominance_code(dominance));
     }
     return segment, true;
+}
+
+segment_from_resource :: (state: *Import_State, resource: *Json_Value, label: string) -> Segment, bool {
+    segment, ok := segment_from_concept(state, json_object_get(resource, "bodySite"), label, "bodySite");
+    return segment, ok;
 }
 
 clamp_with_warning :: (state: *Import_State, value: float64, low: float64, high: float64, what: string, label: string) -> float {
@@ -278,7 +324,7 @@ clamp_with_warning :: (state: *Import_State, value: float64, low: float64, high:
 
 import_stenosis :: (state: *Import_State, resource: *Json_Value, label: string) {
     if !has_code(json_object_get(resource, "code"), FHIR_CS_FINDING, FHIR_CODE_STENOSIS) {
-        skip(state, "% is not a coronary-stenosis finding; skipped", label);
+        skip(state, "% is not a coronary-stenosis, coronary-collateral or coronary-dominance finding; skipped", label);
         return;
     }
     if !subject_ok(state, resource, label) return;
@@ -294,6 +340,11 @@ import_stenosis :: (state: *Import_State, resource: *Json_Value, label: string) 
     s: Stenosis;
     s.segment      = segment;
     s.severity_pct = clamp_with_warning(state, severity, 0, 100, "severity", label);
+    whole := severity_quantize(s.severity_pct);
+    if whole != s.severity_pct {
+        warn(state, "% has severity % %; rounded to % % (whole percent)", label, json_number_text(severity), "%", json_number_text(whole), "%");
+        s.severity_pct = whole;
+    }
     s.fhir_id      = json_get_string(resource, "id");
 
     has_position := false;
@@ -303,10 +354,8 @@ import_stenosis :: (state: *Import_State, resource: *Json_Value, label: string) 
         if has_code(code, FHIR_CS_FINDING, FHIR_CODE_STENOSIS_LENGTH) {
             if !has_value {
                 warn(state, "% has a stenosis-length without a value; using % mm", label, s.length_mm);
-            } else if value <= 0 {
-                warn(state, "% has stenosis length % mm; using % mm", label, json_number_text(value), s.length_mm);
             } else {
-                s.length_mm = cast(float) value;
+                s.length_mm = clamp_with_warning(state, value, STENOSIS_LENGTH_MIN_MM, STENOSIS_LENGTH_MAX_MM, "stenosis length (mm)", label);
             }
         } else if has_code(code, FHIR_CS_FINDING, FHIR_CODE_POSITION) && has_value {
             s.t = clamp_with_warning(state, value, 0, 1, "segment-position", label);
@@ -344,6 +393,13 @@ import_graft :: (state: *Import_State, resource: *Json_Value, label: string) {
             return;
     }
 
+    configuration_code, has_configuration := find_code(json_object_get(resource, "orderDetail"), FHIR_CS_GRAFT_CONFIGURATION);
+    if has_configuration && graft_is_mammary(g.kind) {
+        lower := to_lower_copy(configuration_code,, temp);
+        if lower == "free"          g.configuration = .FREE;
+        else if lower != "in-situ"  warn(state, "% has graft configuration \"%\" (expected in-situ or free); using in-situ", label, configuration_code);
+    }
+
     segment, segment_ok := segment_from_resource(state, resource, label);
     if !segment_ok return;
     g.target_segment = segment;
@@ -361,7 +417,9 @@ import_graft :: (state: *Import_State, resource: *Json_Value, label: string) {
         } else if url == FHIR_EXT_SOURCE {
             text, ok := json_get_string(extension, "valueString");
             point, point_ok := parse_point(text);
-            if ok && point_ok {
+            if ok && point_ok && !source_point_in_range(point) {
+                warn(state, "% has graft source point \"%\" outside +-% mm; using the default source", label, text, FHIR_MAX_SOURCE_MM);
+            } else if ok && point_ok {
                 g.source_point     = point;
                 g.has_source_point = true;
             } else {
@@ -375,6 +433,100 @@ import_graft :: (state: *Import_State, resource: *Json_Value, label: string) {
     }
 
     case_add_graft(state.tmp, g);
+}
+
+// The first coronary-dominance Observation. False (skipped, with a warning)
+// when it is unreadable or belongs to another patient.
+import_dominance :: (state: *Import_State, resource: *Json_Value, label: string) -> bool {
+    if !subject_ok(state, resource, label) return false;
+    code, found := find_code(json_object_get(resource, "valueCodeableConcept"), FHIR_CS_DOMINANCE);
+    if !found {
+        // Lenient: also accept a plain valueString.
+        code, found = json_get_string(resource, "valueString");
+    }
+    if !found {
+        skip(state, "% has no dominance in valueCodeableConcept; skipped", label);
+        return false;
+    }
+    dominance, ok := dominance_from_code(code);
+    if !ok {
+        skip(state, "% has dominance \"%\" (expected right or left); skipped", label, code);
+        return false;
+    }
+    case_set_dominance(state.tmp, dominance);
+    return true;
+}
+
+import_collateral :: (state: *Import_State, resource: *Json_Value, label: string) {
+    if !subject_ok(state, resource, label) return;
+
+    k: Collateral;
+    k.fhir_id = json_get_string(resource, "id");
+    from_concept, to_concept: *Json_Value;
+    has_from_t, has_to_t, has_flow, has_grade: bool;
+    grade: float64;
+
+    for component: json_array_items(json_object_get(resource, "component")) {
+        code := json_object_get(component, "code");
+        number, has_number := json_get_number(component, "valueQuantity", "value");
+        if has_code(code, FHIR_CS_FINDING, FHIR_CODE_COLLATERAL_FROM) {
+            from_concept = json_object_get(component, "valueCodeableConcept");
+        } else if has_code(code, FHIR_CS_FINDING, FHIR_CODE_COLLATERAL_TO) {
+            to_concept = json_object_get(component, "valueCodeableConcept");
+        } else if has_code(code, FHIR_CS_FINDING, FHIR_CODE_COLLATERAL_FROM_POSITION) && has_number {
+            k.from_t = clamp_with_warning(state, number, 0, 1, "collateral-from-position", label);
+            has_from_t = true;
+        } else if has_code(code, FHIR_CS_FINDING, FHIR_CODE_COLLATERAL_TO_POSITION) && has_number {
+            k.to_t = clamp_with_warning(state, number, 0, 1, "collateral-to-position", label);
+            has_to_t = true;
+        } else if has_code(code, FHIR_CS_FINDING, FHIR_CODE_COLLATERAL_FLOW) {
+            flow, found := find_code(json_object_get(component, "valueCodeableConcept"), FHIR_CS_COLLATERAL_FLOW);
+            if !found  flow, found = json_get_string(component, "valueString");   // lenient
+            lower := to_lower_copy(flow,, temp);
+            if lower == "antegrade"       { k.flow = .ANTEGRADE;  has_flow = true; }
+            else if lower == "retrograde" { k.flow = .RETROGRADE; has_flow = true; }
+            else if found  warn(state, "% has unknown collateral flow \"%\"", label, flow);
+        } else if has_code(code, FHIR_CS_FINDING, FHIR_CODE_RENTROP) {
+            grade, has_grade = json_get_number(component, "valueInteger");
+            if !has_grade  warn(state, "% has a rentrop-grade without a valueInteger; not graded", label);
+        }
+    }
+
+    if !from_concept {
+        skip(state, "% has no collateral-from segment; skipped", label);
+        return;
+    }
+    if !to_concept {
+        skip(state, "% has no collateral-to segment; skipped", label);
+        return;
+    }
+    from_ok, to_ok: bool;
+    k.from_segment, from_ok = segment_from_concept(state, from_concept, label, "collateral-from");
+    if !from_ok return;
+    k.to_segment, to_ok = segment_from_concept(state, to_concept, label, "collateral-to");
+    if !to_ok return;
+
+    if !has_from_t {
+        k.from_t = FHIR_DEFAULT_POSITION;
+        warn(state, "% has no collateral-from-position; using %", label, FHIR_DEFAULT_POSITION);
+    }
+    if !has_to_t {
+        k.to_t = FHIR_DEFAULT_POSITION;
+        warn(state, "% has no collateral-to-position; using %", label, FHIR_DEFAULT_POSITION);
+    }
+    if !has_flow {
+        k.flow = .RETROGRADE;
+        warn(state, "% has no readable collateral-flow; assuming retrograde", label);
+    }
+    if has_grade {
+        if grade >= 0 && grade <= 3 && grade == cast(float64) cast(int) grade {
+            k.rentrop_grade = cast(s8) grade;
+        } else {
+            warn(state, "% has Rentrop grade %, expected an integer 0..3; not graded", label, json_number_text(grade));
+        }
+    }
+
+    case_add_collateral(state.tmp, k);
 }
 
 // "x,y,z" in millimeters; spaces around the numbers are allowed.
@@ -397,6 +549,13 @@ parse_point :: (text: string) -> Vector3, bool {
         result.component[axis] = cast(float) value;
     }
     return result, true;
+}
+
+// Source points are model mm around the heart; anything finite within this box is accepted.
+FHIR_MAX_SOURCE_MM :: 500.0;
+source_point_in_range :: (p: Vector3) -> bool {
+    for p.component  if !(abs(it) <= FHIR_MAX_SOURCE_MM) return false;   // also false for NaN and Inf
+    return true;
 }
 
 // The elements of an array value, or an empty view for anything else.

@@ -285,7 +285,54 @@ gfx_destroy_image :: (img: *Gpu_Image) {
     img.* = .{};
 }
 
-// For init-time work (font atlas upload): record, submit and wait.
+// An image for sampling, filled with `bytes` (tightly packed rows) through a staging
+// buffer; waits for the upload. False if anything failed (img is then empty).
+gfx_create_texture :: (img: *Gpu_Image, width: u32, height: u32, format: VkFormat, bytes: *u8, count: s64) -> bool {
+    if !gfx_create_image(img, width, height, format, ._1_BIT, .SAMPLED_BIT | .TRANSFER_DST_BIT, .COLOR_BIT) {
+        gfx_destroy_image(img);
+        return false;
+    }
+    staging: Host_Buffer;
+    if !gfx_host_buffer_ensure(*staging, cast(u64) count, .TRANSFER_SRC_BIT) {
+        gfx_destroy_image(img);
+        return false;
+    }
+    memcpy(staging.mapped, bytes, count);
+
+    cmd := gfx_begin_one_shot();
+    range := VkImageSubresourceRange.{aspectMask = .COLOR_BIT, levelCount = 1, layerCount = 1};
+
+    to_transfer: VkImageMemoryBarrier;
+    to_transfer.dstAccessMask       = .TRANSFER_WRITE_BIT;
+    to_transfer.oldLayout           = .UNDEFINED;
+    to_transfer.newLayout           = .TRANSFER_DST_OPTIMAL;
+    to_transfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    to_transfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    to_transfer.image               = img.image;
+    to_transfer.subresourceRange    = range;
+    vkCmdPipelineBarrier(cmd, .TOP_OF_PIPE_BIT, .TRANSFER_BIT, 0, 0, null, 0, null, 1, *to_transfer);
+
+    region: VkBufferImageCopy;
+    region.imageSubresource = .{aspectMask = .COLOR_BIT, layerCount = 1};
+    region.imageExtent      = .{width, height, 1};
+    vkCmdCopyBufferToImage(cmd, staging.buffer, img.image, .TRANSFER_DST_OPTIMAL, 1, *region);
+
+    to_shader := to_transfer;
+    to_shader.srcAccessMask = .TRANSFER_WRITE_BIT;
+    to_shader.dstAccessMask = .SHADER_READ_BIT;
+    to_shader.oldLayout     = .TRANSFER_DST_OPTIMAL;
+    to_shader.newLayout     = .SHADER_READ_ONLY_OPTIMAL;
+    vkCmdPipelineBarrier(cmd, .TRANSFER_BIT, .FRAGMENT_SHADER_BIT, 0, 0, null, 0, null, 1, *to_shader);
+    uploaded := gfx_end_one_shot(cmd);
+    gfx_host_buffer_destroy(*staging);
+    if !uploaded {
+        gfx_destroy_image(img);
+        return false;
+    }
+    return true;
+}
+
+// For init-time work (texture uploads): record, submit and wait.
 gfx_begin_one_shot :: () -> VkCommandBuffer {
     alloc_info: VkCommandBufferAllocateInfo;
     alloc_info.commandPool        = gfx.command_pool;
@@ -300,14 +347,16 @@ gfx_begin_one_shot :: () -> VkCommandBuffer {
     return cmd;
 }
 
-gfx_end_one_shot :: (cmd: VkCommandBuffer) {
+// True when the commands were submitted and have completed.
+gfx_end_one_shot :: (cmd: VkCommandBuffer) -> bool {
     vkEndCommandBuffer(cmd);
     submit: VkSubmitInfo;
     submit.commandBufferCount = 1;
     submit.pCommandBuffers    = *cmd;
-    vkQueueSubmit(gfx.queue, 1, *submit, null);
-    vkQueueWaitIdle(gfx.queue);
+    ok := vkQueueSubmit(gfx.queue, 1, *submit, null) == .SUCCESS;
+    ok  = vkQueueWaitIdle(gfx.queue) == .SUCCESS && ok;
     vkFreeCommandBuffers(gfx.device, gfx.command_pool, 1, *cmd);
+    return ok;
 }
 
 #scope_file

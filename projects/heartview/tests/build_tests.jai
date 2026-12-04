@@ -9,8 +9,9 @@
 // test file needs no registration.
 //
 // Loaded src files (headless only): src/case.jai, src/mesh.jai, every .jai under
-// src/anatomy/, src/analysis/, src/fhir/ (when present) and src/interact/picking.jai
-// (when present). Never main.jai, src/render/, src/ui/ or other src/interact/ files.
+// src/anatomy/, src/analysis/, src/fhir/ (when present), src/interact/picking.jai +
+// camera.jai and src/ui/font_file.jai (when present). Never main.jai, src/render/, other
+// src/ui/ or other src/interact/ files.
 //
 // The compiler process exits nonzero when the build fails or any check fails.
 
@@ -27,7 +28,7 @@ PROJECT_DIR :: #run path_strip_filename(trim_right(TESTS_DIR, "/\\"));   // .../
 EXE_NAME    :: "heartview_tests";
 OUTPUT_DIR  :: "bin";
 
-HEADLESS_SRC_FILES :: string.["src/case.jai", "src/mesh.jai", "src/interact/picking.jai"];
+HEADLESS_SRC_FILES :: string.["src/case.jai", "src/mesh.jai", "src/interact/picking.jai", "src/interact/camera.jai", "src/ui/font_file.jai"];
 HEADLESS_SRC_DIRS  :: string.["src/anatomy", "src/analysis", "src/fhir"];
 
 build :: () {

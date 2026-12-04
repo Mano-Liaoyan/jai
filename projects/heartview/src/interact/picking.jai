@@ -12,16 +12,18 @@ Ray :: struct {
     dir:    Vector3;   // unit length
 }
 
-Pick_Filter :: enum u8 { ANY; CORONARY; AORTA; }
+Pick_Filter :: enum u8 { ANY; CORONARY; AORTA; CONDUIT; }   // CONDUIT: graft bodies and collaterals
 
 Pick_Hit :: struct {
     hit:      bool;
     index:    int = -1;   // index into the capsule array
     distance: float;      // along the ray
     point:    Vector3;    // hit point on the capsule surface
-    segment:  Segment;    // NONE for the aorta
-    t:        float;      // 0..1 position along the segment (or along the aorta)
+    segment:  Segment;    // NONE for the aorta, grafts and collaterals
+    t:        float;      // 0..1 along the segment (or the aorta, graft or collateral)
     is_aorta: bool;
+    graft_id:      u32;   // != 0: the body of this graft
+    collateral_id: u32;   // != 0: this collateral
 }
 
 // Pixel (x, y) -> world-space ray through it, starting on the near plane.
@@ -114,8 +116,9 @@ pick_capsules :: (ray: Ray, capsules: [] Capsule, filter := Pick_Filter.ANY) -> 
     result: Pick_Hit;
     best := FLOAT32_MAX;
     for cap: capsules {
-        if filter == .CORONARY &&  cap.is_aorta continue;
+        if filter == .CORONARY && !capsule_is_coronary(cap) continue;
         if filter == .AORTA    && !cap.is_aorta continue;
+        if filter == .CONDUIT  && cap.graft_id == 0 && cap.collateral_id == 0 continue;
         if !ray_may_hit_capsule(ray, cap) continue;
         hit, distance := ray_capsule(ray, cap.a, cap.b, cap.radius);
         if !hit || distance >= best continue;
@@ -130,6 +133,8 @@ pick_capsules :: (ray: Ray, capsules: [] Capsule, filter := Pick_Filter.ANY) -> 
     result.point    = ray.origin + ray.dir * result.distance;
     result.segment  = cap.segment;
     result.is_aorta = cap.is_aorta;
+    result.graft_id      = cap.graft_id;
+    result.collateral_id = cap.collateral_id;
     _, u := point_segment_distance(result.point, cap.a, cap.b);
     result.t = clamp(lerp(cap.t0, cap.t1, u), 0, 1);
     return result;
@@ -166,7 +171,7 @@ nearest_segment_t :: (ray: Ray, capsules: [] Capsule, segment: Segment) -> t: fl
     best_t := 0.0;
     found := false;
     for cap: capsules {
-        if cap.is_aorta || cap.segment != segment continue;
+        if !capsule_is_coronary(cap) || cap.segment != segment continue;
         u, d := segment_ray_closest(ray, cap.a, cap.b);
         if d < best {
             best   = d;

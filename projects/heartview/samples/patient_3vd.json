@@ -49,6 +49,36 @@
       }
     },
     {
+      "fullUrl": "urn:uuid:0f1e2d3c-4b5a-4968-8776-655443322110",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "hv-dominance",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/finding",
+              "code": "coronary-dominance",
+              "display": "Coronary dominance"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "urn:uuid:5b0e7d2a-3c41-4f8e-9a6d-1e2f3a4b5c6d"
+        },
+        "effectiveDateTime": "2026-11-28T09:05:00Z",
+        "valueCodeableConcept": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/coronary-dominance",
+              "code": "right",
+              "display": "Right dominance"
+            }
+          ]
+        }
+      }
+    },
+    {
       "fullUrl": "urn:uuid:1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
       "resource": {
         "resourceType": "Observation",
@@ -62,7 +92,7 @@
               "display": "Coronary artery stenosis"
             }
           ],
-          "text": "Proximal LAD stenosis"
+          "text": "LAD prox stenosis"
         },
         "subject": {
           "reference": "urn:uuid:5b0e7d2a-3c41-4f8e-9a6d-1e2f3a4b5c6d"
@@ -71,9 +101,9 @@
         "bodySite": {
           "coding": [
             {
-              "system": "http://heartview.local/fhir/CodeSystem/scct-segment",
+              "system": "http://heartview.local/fhir/CodeSystem/syntax-segment",
               "code": "6",
-              "display": "Proximal LAD"
+              "display": "LAD prox"
             }
           ]
         },
@@ -125,7 +155,7 @@
       "fullUrl": "urn:uuid:2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
       "resource": {
         "resourceType": "Observation",
-        "id": "hv-sten-mlcx",
+        "id": "hv-sten-cxdist",
         "status": "final",
         "code": {
           "coding": [
@@ -135,18 +165,18 @@
               "display": "Coronary artery stenosis"
             }
           ],
-          "text": "Mid/distal LCx stenosis"
+          "text": "CX dist stenosis"
         },
         "subject": {
-          "reference": "Patient/hv-patient-0001"
+          "reference": "urn:uuid:5b0e7d2a-3c41-4f8e-9a6d-1e2f3a4b5c6d"
         },
         "effectiveDateTime": "2026-11-28T09:10:00Z",
         "bodySite": {
           "coding": [
             {
-              "system": "http://heartview.local/fhir/CodeSystem/scct-segment",
+              "system": "http://heartview.local/fhir/CodeSystem/syntax-segment",
               "code": "13",
-              "display": "Mid/distal LCx"
+              "display": "CX dist"
             }
           ]
         },
@@ -208,7 +238,7 @@
               "display": "Coronary artery stenosis"
             }
           ],
-          "text": "Mid RCA stenosis"
+          "text": "RCA mid stenosis"
         },
         "subject": {
           "reference": "urn:uuid:5b0e7d2a-3c41-4f8e-9a6d-1e2f3a4b5c6d"
@@ -217,9 +247,9 @@
         "bodySite": {
           "coding": [
             {
-              "system": "http://heartview.local/fhir/CodeSystem/scct-segment",
+              "system": "http://heartview.local/fhir/CodeSystem/syntax-segment",
               "code": "2",
-              "display": "Mid RCA"
+              "display": "RCA mid"
             }
           ]
         },
@@ -268,7 +298,7 @@
       }
     },
     {
-      "fullUrl": "urn:uuid:4d5e6f7a-8b9c-4d0e-9f1a-3b4c5d6e7f8a",
+      "fullUrl": "urn:uuid:4d5e6f7a-8b9c-4d0e-9f1a-3b4c5d6e7f80",
       "resource": {
         "resourceType": "Observation",
         "id": "hv-sten-d1",
@@ -281,7 +311,7 @@
               "display": "Coronary artery stenosis"
             }
           ],
-          "text": "First diagonal stenosis"
+          "text": "D1 stenosis"
         },
         "subject": {
           "reference": "urn:uuid:5b0e7d2a-3c41-4f8e-9a6d-1e2f3a4b5c6d"
@@ -290,9 +320,9 @@
         "bodySite": {
           "coding": [
             {
-              "system": "http://heartview.local/fhir/CodeSystem/scct-segment",
+              "system": "http://heartview.local/fhir/CodeSystem/syntax-segment",
               "code": "9",
-              "display": "First diagonal"
+              "display": "D1"
             }
           ]
         },
@@ -336,6 +366,136 @@
               "system": "http://unitsofmeasure.org",
               "code": "1"
             }
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:5e6f7a8b-9c0d-4e1f-8a2b-4c5d6e7f8091",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "hv-col-septal",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/finding",
+              "code": "coronary-collateral",
+              "display": "Coronary collateral"
+            }
+          ],
+          "text": "LAD mid to PDA (retrograde)"
+        },
+        "subject": {
+          "reference": "urn:uuid:5b0e7d2a-3c41-4f8e-9a6d-1e2f3a4b5c6d"
+        },
+        "effectiveDateTime": "2026-11-28T09:20:00Z",
+        "component": [
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "collateral-from",
+                  "display": "Collateral donor segment"
+                }
+              ]
+            },
+            "valueCodeableConcept": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/syntax-segment",
+                  "code": "7",
+                  "display": "LAD mid"
+                }
+              ]
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "collateral-from-position",
+                  "display": "Donor position along segment"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 0.5,
+              "unit": "1",
+              "system": "http://unitsofmeasure.org",
+              "code": "1"
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "collateral-to",
+                  "display": "Collateral recipient segment"
+                }
+              ]
+            },
+            "valueCodeableConcept": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/syntax-segment",
+                  "code": "4",
+                  "display": "PDA"
+                }
+              ]
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "collateral-to-position",
+                  "display": "Recipient position along segment"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 0.5,
+              "unit": "1",
+              "system": "http://unitsofmeasure.org",
+              "code": "1"
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "collateral-flow",
+                  "display": "Collateral flow direction"
+                }
+              ]
+            },
+            "valueCodeableConcept": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/collateral-flow",
+                  "code": "retrograde",
+                  "display": "Retrograde"
+                }
+              ]
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "rentrop-grade",
+                  "display": "Rentrop grade"
+                }
+              ]
+            },
+            "valueInteger": 2
           }
         ]
       }

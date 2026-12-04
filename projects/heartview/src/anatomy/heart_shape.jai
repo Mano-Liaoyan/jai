@@ -65,8 +65,6 @@ groove_field :: (g: Groove, q: Vector3) -> float {
     return 0;
 }
 
-heart_local_field :: (q: Vector3) -> float { return heart_field(q); }
-
 // Point on the long-axis "spine" at height y (heart-local). Rays from it in
 // direction theta reach the whole epicardium.
 heart_local_axis :: (y: float) -> Vector3 {
@@ -90,7 +88,7 @@ heart_local_cylinder_coords :: (q: Vector3) -> y: float, theta_deg: float {
 // Newton steps along the gradient to signed distance `offset` (heart-local).
 heart_local_project :: (q: Vector3, offset: float) -> Vector3 { return project_local(q, offset); }
 
-MYOCARDIUM_COLOR :: Vector4.{0.75, 0.25, 0.22, 0.30};
+MYOCARDIUM_COLOR :: Vector4.{0.165, 0.169, 0.173, 1};   // #2a2b2c, opaque (§6; display value)
 
 // Closed surface, outward unit normals, CCW front faces, ~20k triangles.
 //

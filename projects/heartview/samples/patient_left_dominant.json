@@ -1,0 +1,618 @@
+{
+  "resourceType": "Bundle",
+  "id": "hv-sample-left-dominant",
+  "meta": {
+    "lastUpdated": "2026-12-03T09:30:00Z"
+  },
+  "type": "collection",
+  "entry": [
+    {
+      "fullUrl": "urn:uuid:6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8091a2",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "hv-patient-0002",
+        "identifier": [
+          {
+            "value": "HV-0002"
+          }
+        ],
+        "name": [
+          {
+            "family": "Test",
+            "given": [
+              "Left"
+            ]
+          }
+        ],
+        "gender": "female",
+        "birthDate": "1963-09-30"
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:7a8b9c0d-1e2f-4a3b-8c4d-6e7f8091a2b3",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "hv-dominance-2",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/finding",
+              "code": "coronary-dominance",
+              "display": "Coronary dominance"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "urn:uuid:6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8091a2"
+        },
+        "effectiveDateTime": "2026-11-28T09:05:00Z",
+        "valueCodeableConcept": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/coronary-dominance",
+              "code": "left",
+              "display": "Left dominance"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:8b9c0d1e-2f3a-4b4c-9d5e-7f8091a2b3c4",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "hv-sten-cxprox",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/finding",
+              "code": "coronary-stenosis",
+              "display": "Coronary artery stenosis"
+            }
+          ],
+          "text": "CX prox stenosis"
+        },
+        "subject": {
+          "reference": "urn:uuid:6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8091a2"
+        },
+        "effectiveDateTime": "2026-11-28T09:10:00Z",
+        "bodySite": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/syntax-segment",
+              "code": "11",
+              "display": "CX prox"
+            }
+          ]
+        },
+        "valueQuantity": {
+          "value": 60,
+          "unit": "%",
+          "system": "http://unitsofmeasure.org",
+          "code": "%"
+        },
+        "component": [
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "stenosis-length",
+                  "display": "Stenosis length"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 6,
+              "unit": "mm",
+              "system": "http://unitsofmeasure.org",
+              "code": "mm"
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "segment-position",
+                  "display": "Position along segment"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 0.6,
+              "unit": "1",
+              "system": "http://unitsofmeasure.org",
+              "code": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:9c0d1e2f-3a4b-4c5d-8e6f-8091a2b3c4d5",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "hv-sten-lpl1",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/finding",
+              "code": "coronary-stenosis",
+              "display": "Coronary artery stenosis"
+            }
+          ],
+          "text": "LPL1 stenosis"
+        },
+        "subject": {
+          "reference": "urn:uuid:6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8091a2"
+        },
+        "effectiveDateTime": "2026-11-28T09:10:00Z",
+        "bodySite": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/syntax-segment",
+              "code": "14",
+              "display": "LPL1"
+            }
+          ]
+        },
+        "valueQuantity": {
+          "value": 50,
+          "unit": "%",
+          "system": "http://unitsofmeasure.org",
+          "code": "%"
+        },
+        "component": [
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "stenosis-length",
+                  "display": "Stenosis length"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 5,
+              "unit": "mm",
+              "system": "http://unitsofmeasure.org",
+              "code": "mm"
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "segment-position",
+                  "display": "Position along segment"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 0.3,
+              "unit": "1",
+              "system": "http://unitsofmeasure.org",
+              "code": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:a0d1e2f3-4b5c-4d6e-9f70-91a2b3c4d5e6",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "hv-sten-lpl2",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/finding",
+              "code": "coronary-stenosis",
+              "display": "Coronary artery stenosis"
+            }
+          ],
+          "text": "LPL2 stenosis"
+        },
+        "subject": {
+          "reference": "urn:uuid:6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8091a2"
+        },
+        "effectiveDateTime": "2026-11-28T09:10:00Z",
+        "bodySite": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/syntax-segment",
+              "code": "14a",
+              "display": "LPL2"
+            }
+          ]
+        },
+        "valueQuantity": {
+          "value": 100,
+          "unit": "%",
+          "system": "http://unitsofmeasure.org",
+          "code": "%"
+        },
+        "component": [
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "stenosis-length",
+                  "display": "Stenosis length"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 10,
+              "unit": "mm",
+              "system": "http://unitsofmeasure.org",
+              "code": "mm"
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "segment-position",
+                  "display": "Position along segment"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 0.2,
+              "unit": "1",
+              "system": "http://unitsofmeasure.org",
+              "code": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:b1e2f3a4-5c6d-4e7f-8a81-a2b3c4d5e6f7",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "hv-sten-lpda",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/finding",
+              "code": "coronary-stenosis",
+              "display": "Coronary artery stenosis"
+            }
+          ],
+          "text": "LPDA stenosis"
+        },
+        "subject": {
+          "reference": "urn:uuid:6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8091a2"
+        },
+        "effectiveDateTime": "2026-11-28T09:10:00Z",
+        "bodySite": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/syntax-segment",
+              "code": "15",
+              "display": "LPDA"
+            }
+          ]
+        },
+        "valueQuantity": {
+          "value": 70,
+          "unit": "%",
+          "system": "http://unitsofmeasure.org",
+          "code": "%"
+        },
+        "component": [
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "stenosis-length",
+                  "display": "Stenosis length"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 7,
+              "unit": "mm",
+              "system": "http://unitsofmeasure.org",
+              "code": "mm"
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "segment-position",
+                  "display": "Position along segment"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 0.4,
+              "unit": "1",
+              "system": "http://unitsofmeasure.org",
+              "code": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:c2f3a4b5-6d7e-4f80-9b92-b3c4d5e6f708",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "hv-sten-mlad",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/finding",
+              "code": "coronary-stenosis",
+              "display": "Coronary artery stenosis"
+            }
+          ],
+          "text": "LAD mid stenosis"
+        },
+        "subject": {
+          "reference": "urn:uuid:6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8091a2"
+        },
+        "effectiveDateTime": "2026-11-28T09:10:00Z",
+        "bodySite": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/syntax-segment",
+              "code": "7",
+              "display": "LAD mid"
+            }
+          ]
+        },
+        "valueQuantity": {
+          "value": 75,
+          "unit": "%",
+          "system": "http://unitsofmeasure.org",
+          "code": "%"
+        },
+        "component": [
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "stenosis-length",
+                  "display": "Stenosis length"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 8,
+              "unit": "mm",
+              "system": "http://unitsofmeasure.org",
+              "code": "mm"
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "segment-position",
+                  "display": "Position along segment"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 0.5,
+              "unit": "1",
+              "system": "http://unitsofmeasure.org",
+              "code": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:d3a4b5c6-7e8f-4091-8ca3-c4d5e6f70819",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "hv-sten-mrca",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/finding",
+              "code": "coronary-stenosis",
+              "display": "Coronary artery stenosis"
+            }
+          ],
+          "text": "RCA mid stenosis"
+        },
+        "subject": {
+          "reference": "urn:uuid:6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8091a2"
+        },
+        "effectiveDateTime": "2026-11-28T09:10:00Z",
+        "bodySite": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/syntax-segment",
+              "code": "2",
+              "display": "RCA mid"
+            }
+          ]
+        },
+        "valueQuantity": {
+          "value": 30,
+          "unit": "%",
+          "system": "http://unitsofmeasure.org",
+          "code": "%"
+        },
+        "component": [
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "stenosis-length",
+                  "display": "Stenosis length"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 5,
+              "unit": "mm",
+              "system": "http://unitsofmeasure.org",
+              "code": "mm"
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "segment-position",
+                  "display": "Position along segment"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 0.5,
+              "unit": "1",
+              "system": "http://unitsofmeasure.org",
+              "code": "1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:e4b5c6d7-8f90-41a2-9db4-d5e6f708192a",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "hv-col-bridging",
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "system": "http://heartview.local/fhir/CodeSystem/finding",
+              "code": "coronary-collateral",
+              "display": "Coronary collateral"
+            }
+          ],
+          "text": "CX dist to LPL2 (antegrade)"
+        },
+        "subject": {
+          "reference": "urn:uuid:6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8091a2"
+        },
+        "effectiveDateTime": "2026-11-28T09:20:00Z",
+        "component": [
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "collateral-from",
+                  "display": "Collateral donor segment"
+                }
+              ]
+            },
+            "valueCodeableConcept": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/syntax-segment",
+                  "code": "13",
+                  "display": "CX dist"
+                }
+              ]
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "collateral-from-position",
+                  "display": "Donor position along segment"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 0.75,
+              "unit": "1",
+              "system": "http://unitsofmeasure.org",
+              "code": "1"
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "collateral-to",
+                  "display": "Collateral recipient segment"
+                }
+              ]
+            },
+            "valueCodeableConcept": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/syntax-segment",
+                  "code": "14a",
+                  "display": "LPL2"
+                }
+              ]
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "collateral-to-position",
+                  "display": "Recipient position along segment"
+                }
+              ]
+            },
+            "valueQuantity": {
+              "value": 0.5,
+              "unit": "1",
+              "system": "http://unitsofmeasure.org",
+              "code": "1"
+            }
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/finding",
+                  "code": "collateral-flow",
+                  "display": "Collateral flow direction"
+                }
+              ]
+            },
+            "valueCodeableConcept": {
+              "coding": [
+                {
+                  "system": "http://heartview.local/fhir/CodeSystem/collateral-flow",
+                  "code": "antegrade",
+                  "display": "Antegrade"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

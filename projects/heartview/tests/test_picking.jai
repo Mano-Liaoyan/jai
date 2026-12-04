@@ -18,7 +18,7 @@ ray :: (origin: Vector3, dir: Vector3) -> Ray {
     return .{origin, normalize(dir)};
 }
 
-capsule :: (a: Vector3, b: Vector3, r: float, s := Segment.M_LAD, t0 := 0.0, t1 := 1.0, aorta := false) -> Capsule {
+capsule :: (a: Vector3, b: Vector3, r: float, s := Segment.LAD_MID, t0 := 0.0, t1 := 1.0, aorta := false) -> Capsule {
     c: Capsule;
     c.a, c.b, c.radius = a, b, r;
     c.segment  = ifx aorta then .NONE else s;
@@ -98,22 +98,22 @@ test_capsule_origin_inside :: () {
 
 test_nearest_of_several :: () {
     caps := Capsule.[
-        capsule(.{0, 0, -5}, .{10, 0, -5}, 1, .P_RCA),
-        capsule(.{0, 0,  5}, .{10, 0,  5}, 1, .M_LAD, 0.2, 0.6),
+        capsule(.{0, 0, -5}, .{10, 0, -5}, 1, .RCA_PROX),
+        capsule(.{0, 0,  5}, .{10, 0,  5}, 1, .LAD_MID, 0.2, 0.6),
         capsule(.{0, 0,  0}, .{10, 0,  0}, 1, .D1),
         capsule(.{0, 5,  9}, .{10, 5,  9}, 1, .OM1),   // in front but off the ray
     ];
     r := ray(.{2.5, 0, 20}, .{0, 0, -1});
     hit := pick_capsules(r, caps);
     check(hit.hit, "a hit among several");
-    check(hit.index == 1 && hit.segment == .M_LAD, tprint("the nearest capsule wins (got index %)", hit.index));
+    check(hit.index == 1 && hit.segment == .LAD_MID, tprint("the nearest capsule wins (got index %)", hit.index));
     check_near(hit.distance, 14, 0.001, "nearest distance");
     check_near(hit.point.z, 6, 0.001, "hit point on the near surface");
     check_near(hit.t, 0.3, 0.001, "segment t interpolates t0..t1");
 
     // Reverse direction: the far side becomes the nearest.
     hit = pick_capsules(ray(.{2.5, 0, -20}, .{0, 0, 1}), caps);
-    check(hit.hit && hit.segment == .P_RCA, "from behind the other capsule is nearest");
+    check(hit.hit && hit.segment == .RCA_PROX, "from behind the other capsule is nearest");
 
     miss := pick_capsules(ray(.{2.5, 20, 20}, .{0, 0, -1}), caps);
     check(!miss.hit && miss.index == -1, "no hit reports index -1");
@@ -125,31 +125,31 @@ test_nearest_of_several :: () {
 test_pick_filter :: () {
     caps := Capsule.[
         capsule(.{0, 0, 5}, .{10, 0, 5}, 3, aorta = true),
-        capsule(.{0, 0, 0}, .{10, 0, 0}, 1, .M_LAD),
+        capsule(.{0, 0, 0}, .{10, 0, 0}, 1, .LAD_MID),
     ];
     r := ray(.{5, 0, 20}, .{0, 0, -1});
     check(pick_capsules(r, caps, .ANY).is_aorta, "ANY takes the nearer aorta");
     h := pick_capsules(r, caps, .CORONARY);
-    check(h.hit && !h.is_aorta && h.segment == .M_LAD, "CORONARY skips the aorta");
+    check(h.hit && !h.is_aorta && h.segment == .LAD_MID, "CORONARY skips the aorta");
     h = pick_capsules(r, caps, .AORTA);
     check(h.hit && h.is_aorta && h.segment == .NONE, "AORTA only the aorta");
 }
 
 test_nearest_segment_t :: () {
     caps := Capsule.[
-        capsule(.{0, 0, 0},  .{10, 0, 0}, 1, .M_LAD, 0, 0.5),
-        capsule(.{10, 0, 0}, .{20, 0, 0}, 1, .M_LAD, 0.5, 1),
+        capsule(.{0, 0, 0},  .{10, 0, 0}, 1, .LAD_MID, 0, 0.5),
+        capsule(.{10, 0, 0}, .{20, 0, 0}, 1, .LAD_MID, 0.5, 1),
         capsule(.{0, 0, 2},  .{20, 0, 2}, 1, .D2),
     ];
     // The ray passes above x = 15 and doesn't touch the capsule: still re-projects.
-    t, d, ok := nearest_segment_t(ray(.{15, 6, 30}, .{0, 0, -1}), caps, .M_LAD);
+    t, d, ok := nearest_segment_t(ray(.{15, 6, 30}, .{0, 0, -1}), caps, .LAD_MID);
     check(ok, "segment found");
     check_near(t, 0.75, 0.001, "t of the closest point");
     check_near(d, 6, 0.001, "closest distance");
 
-    t, d, ok = nearest_segment_t(ray(.{-30, 0, 10}, .{0, 0, -1}), caps, .M_LAD);
+    t, d, ok = nearest_segment_t(ray(.{-30, 0, 10}, .{0, 0, -1}), caps, .LAD_MID);
     check(ok && t == 0, "beyond the start clamps to 0");
-    t, d, ok = nearest_segment_t(ray(.{50, 0, 10}, .{0, 0, -1}), caps, .M_LAD);
+    t, d, ok = nearest_segment_t(ray(.{50, 0, 10}, .{0, 0, -1}), caps, .LAD_MID);
     check(ok && t == 1, "beyond the end clamps to 1");
     _, _, ok = nearest_segment_t(ray(.{0, 0, 10}, .{0, 0, -1}), caps, .OM1);
     check(!ok, "a segment without capsules is not ok");
@@ -210,17 +210,19 @@ test_screen_ray_round_trip :: () {
 test_real_anatomy_pick :: () {
     caps: [..] Capsule;
     defer array_reset(*caps);
-    collect_pick_capsules(*caps);
+    c: Case;
+    defer case_reset(*c);
+    collect_pick_capsules(*caps, *c);
     check(caps.count > 100, "anatomy provides capsules");
 
-    p, tangent := segment_sample(.M_LAD, 0.5);
+    p, tangent := segment_sample(.LAD_MID, 0.5);
     normal := normalize(myocardium_surface_normal(p));
     r := ray(p + normal * 80, -normal);
     hit := pick_capsules(r, caps, .CORONARY);
-    check(hit.hit && hit.segment == .M_LAD, tprint("outward ray at mid LAD picks it (got %)", hit.segment));
+    check(hit.hit && hit.segment == .LAD_MID, tprint("outward ray at mid LAD picks it (got %)", hit.segment));
     check_near(hit.t, 0.5, 0.05, "and reports t near 0.5");
 
-    t, _, ok := nearest_segment_t(r, caps, .M_LAD);
+    t, _, ok := nearest_segment_t(r, caps, .LAD_MID);
     check(ok, "re-projection onto the mid LAD works");
     check_near(t, 0.5, 0.03, "re-projected t near 0.5");
 }

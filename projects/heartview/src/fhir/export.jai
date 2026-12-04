@@ -1,8 +1,9 @@
 // Case -> FHIR R4 JSON Bundle (type "collection"). See docs/design.md §8.
 //
-// Layout: one Patient entry, then one Observation per stenosis and one
-// ServiceRequest per graft, in Case order, so export -> import gives a Case
-// for which cases_equal is true. Every entry gets a fresh random
+// Layout: one Patient entry, one coronary-dominance Observation, then one
+// Observation per stenosis, one ServiceRequest per graft and one Observation
+// per collateral, in Case order, so export -> import gives a Case for which
+// cases_equal is true. Every entry gets a fresh random
 // "urn:uuid:<v4>" fullUrl and findings reference the Patient through it.
 // A resource "id" is written only when the Case has a fhir_id for it (an empty
 // fhir_id stays empty after the round trip). Floats are written as the
@@ -109,7 +110,7 @@ quantity :: (value: float, unit: string, code: string) -> *Json_Value {
 }
 
 segment_concept :: (s: Segment) -> *Json_Value {
-    return concept(FHIR_CS_SEGMENT, tprint("%", cast(int) s), segment_name(s));
+    return concept(FHIR_CS_SEGMENT, segment_code(s), segment_name(s));
 }
 
 reference :: (url: string) -> *Json_Value {
@@ -140,8 +141,10 @@ build_bundle :: (c: *Case) -> *Json_Value {
 
     patient_url := new_full_url();
     add_entry(entries, patient_url, build_patient(*c.patient));
-    for c.stenoses add_entry(entries, new_full_url(), build_observation(it, patient_url));
-    for c.grafts   add_entry(entries, new_full_url(), build_service_request(it, patient_url));
+    add_entry(entries, new_full_url(), build_dominance(c.dominance, patient_url));
+    for c.stenoses    add_entry(entries, new_full_url(), build_observation(it, patient_url));
+    for c.grafts      add_entry(entries, new_full_url(), build_service_request(it, patient_url));
+    for c.collaterals add_entry(entries, new_full_url(), build_collateral(it, patient_url));
     return bundle;
 }
 
@@ -165,6 +168,51 @@ build_patient :: (p: *Patient) -> *Json_Value {
     }
     set_if(v, "gender", p.gender);
     set_if(v, "birthDate", p.birth_date);
+    return v;
+}
+
+finding_component :: (components: *Json_Value, code: string, display: string) -> *Json_Value {
+    component := json_append(components, json_new_object());
+    json_set(component, "code", concept(FHIR_CS_FINDING, code, display));
+    return component;
+}
+
+build_dominance :: (d: Dominance, patient_url: string) -> *Json_Value {
+    v := json_new_object();
+    json_set(v, "resourceType", str("Observation"));
+    json_set(v, "status", str("final"));
+    json_set(v, "code", concept(FHIR_CS_FINDING, FHIR_CODE_DOMINANCE, "Coronary dominance"));
+    json_set(v, "subject", reference(patient_url));
+    display := ifx d == .LEFT then "Left dominance" else "Right dominance";
+    json_set(v, "valueCodeableConcept", concept(FHIR_CS_DOMINANCE, dominance_code(d), display));
+    return v;
+}
+
+build_collateral :: (k: Collateral, patient_url: string) -> *Json_Value {
+    flow_code := ifx k.flow == .ANTEGRADE then "antegrade" else "retrograde";
+    v := json_new_object();
+    json_set(v, "resourceType", str("Observation"));
+    set_if(v, "id", k.fhir_id);
+    json_set(v, "status", str("final"));
+    json_set(v, "code", concept(FHIR_CS_FINDING, FHIR_CODE_COLLATERAL, "Coronary collateral",
+                                tprint("% to % (%)", segment_name(k.from_segment), segment_name(k.to_segment), flow_code)));
+    json_set(v, "subject", reference(patient_url));
+
+    components := json_set(v, "component", json_new_array());
+    from := finding_component(components, FHIR_CODE_COLLATERAL_FROM, "Collateral donor segment");
+    json_set(from, "valueCodeableConcept", segment_concept(k.from_segment));
+    from_t := finding_component(components, FHIR_CODE_COLLATERAL_FROM_POSITION, "Donor position along segment");
+    json_set(from_t, "valueQuantity", quantity(k.from_t, "1", "1"));
+    to := finding_component(components, FHIR_CODE_COLLATERAL_TO, "Collateral recipient segment");
+    json_set(to, "valueCodeableConcept", segment_concept(k.to_segment));
+    to_t := finding_component(components, FHIR_CODE_COLLATERAL_TO_POSITION, "Recipient position along segment");
+    json_set(to_t, "valueQuantity", quantity(k.to_t, "1", "1"));
+    flow := finding_component(components, FHIR_CODE_COLLATERAL_FLOW, "Collateral flow direction");
+    json_set(flow, "valueCodeableConcept", concept(FHIR_CS_COLLATERAL_FLOW, flow_code, ifx k.flow == .ANTEGRADE then "Antegrade" else "Retrograde"));
+    if k.rentrop_grade >= 0 {
+        grade := finding_component(components, FHIR_CODE_RENTROP, "Rentrop grade");
+        json_set(grade, "valueInteger", json_new_number(cast(float64) k.rentrop_grade));
+    }
     return v;
 }
 
@@ -212,9 +260,14 @@ build_service_request :: (g: Graft, patient_url: string) -> *Json_Value {
     json_set(v, "status", str("draft"));
     json_set(v, "intent", str("plan"));
     json_set(v, "code", concept(FHIR_CS_FINDING, FHIR_CODE_GRAFT, "Coronary artery bypass graft",
-                                tprint("% to %", kind_code, segment_name(g.target_segment))));
+                                tprint("% to %", graft_display_name(g), segment_name(g.target_segment))));
     order_details := json_set(v, "orderDetail", json_new_array());
     json_append(order_details, concept(FHIR_CS_GRAFT, kind_code, kind_display));
+    if graft_is_mammary(g.kind) {
+        free := g.configuration == .FREE;
+        json_append(order_details, concept(FHIR_CS_GRAFT_CONFIGURATION, ifx free then "free" else "in-situ",
+                                           ifx free then "Free graft" else "In situ graft"));
+    }
     json_set(v, "subject", reference(patient_url));
     body_sites := json_set(v, "bodySite", json_new_array());
     json_append(body_sites, segment_concept(g.target_segment));
