@@ -61,6 +61,14 @@ imgui_new_frame :: (dt: float) {
     gfx.imgui_frame_open = true;
 }
 
+// The window manager took a press over (a window move or resize, src/window_frame.jai)
+// and its release will not arrive: release the buttons for ImGui (next frame).
+imgui_release_mouse_buttons :: () {
+    if !gfx.imgui_ready return;
+    io := ImGui.GetIO();
+    for 0..2  io.AddMouseButtonEvent(io, cast(s32) it, false);
+}
+
 gfx_imgui_init :: () -> bool, string {
     ImGui.CreateContext();
     io := ImGui.GetIO();

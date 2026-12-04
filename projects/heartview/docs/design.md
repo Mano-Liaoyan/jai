@@ -33,6 +33,7 @@ only), co-dominance (SYNTAX has no such option).
 ```text
 build.jai                   debug / release / run / -out; shaders/*.hlsl -> embedded SPIR-V (§9)
 src/main.jai                window, CLI, frame loop and pacing, scene sync, input gestures, open/export
+src/window_frame.jai        the self-drawn title bar: hit test, moves and resizes through the system (§6.4)
 src/segments.jai            SYNTAX segment table, topology, dominance (§3.1); the only copy of the topology
 src/case.jai                Case data model and mutators (§4); loads segments.jai
 src/mesh.jai                Vertex / Mesh_Data
@@ -391,7 +392,7 @@ below is a display value.
 | Perfusion overlay (off by default) | AT_RISK violet `#8c59d9`, REPERFUSED teal `#26bfa6` |
 
 Layout (logical px times the UI scale, §6.2):
-- **Top bar** (56 px, `#2b2b2b`): the product mark, "heartview", the view name
+- **Top bar** (56 px, `#2b2b2b`), also the window's title bar (§6.4): the product mark, "heartview", the view name
   "Procedure planning", then the patient: person icon, `Family, Given`, `ID <mrn>`,
   `Date of birth 12/Apr/1958 (68Y)` (age in whole years on today's local date) and
   `Sex at birth <gender>`, all on one baseline. What doesn't fit before the help button
@@ -490,6 +491,7 @@ A 4 px grid (`src/ui/style.jai`), logical px times the UI scale:
 | Token | px | Used for |
 |-------|----|----------|
 | Top bar, footer | 56 | bar heights |
+| Caption button | 46 | width of minimize / maximize / close, the top bar's full height |
 | Panel padding | 24 × 20 | Case log, bar insets; viewport overlays 24 from the edges |
 | Header gap | 16 | a section header (or modal title block) to its content |
 | Group gap | 16 | between control groups; Case log separator above and below |
@@ -518,6 +520,39 @@ Window sizes are physical pixels. The UI scale is the window's DPI / 96, or
   its line widths when it recreates the swapchain.
 - **Linux** (X11 / XWayland): one scale for the whole X screen, the desktop's `Xft.dpi`
   from the X resource database, read at startup.
+
+### 6.4 Window frame
+
+heartview draws its own title bar, the same on every OS: the top bar is the title bar.
+The window opens maximized (a fixed size with `--size`, and under `--selftest` /
+`--bench`; restored it is 1600×900, centered on Windows, at least 640×480).
+
+- **Caption buttons**: minimize, maximize / restore and close at the right end, each 46
+  px wide and the bar's full height, flush with the top-right corner (a maximized
+  window's corner pixel is Close). Icons are 10 px line drawings with whole-pixel
+  strokes: a dash, a square (restore: two offset squares), a cross. Hover washes the
+  button white at 9 % (5 % while pressed); Close turns `#c42b1c` with a white cross.
+  Tooltips "Minimize", "Maximize" / "Restore", "Close" after the normal delay. The help
+  button sits 16 px to their left; the header is clipped before it.
+- **Behavior** (`src/window_frame.jai`): `window_hit_test` sorts a window point into
+  client, caption (the top bar outside its buttons) and the eight resize zones (6 px
+  inside each edge, diagonal within 16 px of a corner; none when maximized). Moving and
+  resizing are the window manager's own, so snapping, tiling and drag-to-restore work as
+  for any window:
+  - **Windows**: the window keeps `WS_OVERLAPPEDWINDOW`; `WM_NCCALCSIZE` makes the whole
+    window client area (a maximized one is inset by the frame it hangs over the monitor
+    with), `WM_NCHITTEST` answers from `window_hit_test`, `WM_GETMINMAXINFO` sets the
+    minimum size, and `DwmExtendFrameIntoClientArea` (1 px) keeps the shadow; Windows 11
+    adds the rounded corners and border. Double-click to maximize is the system's.
+  - **Linux** (X11): `_MOTIF_WM_HINTS` asks for no decorations, `WM_NORMAL_HINTS` for
+    the minimum size; maximize / restore are `_NET_WM_STATE` requests and minimize
+    `XIconifyWindow`. `window_frame_update` reads each press: on a resize zone it hands
+    the resize to the window manager at once (`_NET_WM_MOVERESIZE`), on the caption once
+    the pointer moves 4 px (a click alone does nothing), and a second caption click
+    within 0.4 s and 6 px toggles maximize. The window manager keeps the release, so
+    ImGui and Input are told the button is up. Resize zones show the X resize cursors,
+    and since nothing else draws an edge, a 1 px `#454545` border surrounds the window
+    while it is not maximized.
 
 ## 7. Interaction
 

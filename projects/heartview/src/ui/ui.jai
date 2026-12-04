@@ -21,6 +21,7 @@ UI_LEFT_MAX       :: 560.0;
 
 // Theme colors (§6).
 UI_BG_TOP_BAR   :: #run ui_hex(0x2b2b2b);
+UI_WINDOW_BORDER :: #run ui_hex(0x454545);
 UI_BG_PANEL     :: #run ui_hex(0x1f1f1f);
 UI_BG_CARD      :: #run ui_hex(0x262626);
 UI_BG_CARD_HOVER :: #run ui_hex(0x2d2d2d);
@@ -121,6 +122,7 @@ ui_update_layout :: (width: float, height: float) {
 ui_build :: () {
     ui.hover_card = .{};
     ui_top_bar();
+    ui_window_border();
     ui_case_log_panel();
     ui_footer();
     ui_viewport_overlay();
@@ -129,6 +131,16 @@ ui_build :: () {
     ui_collateral_popup();
     ui_import_report();
     ui_error_popup();
+}
+
+// Without a frame from the system (SYSTEM_WINDOW_BORDER false), a 1 px border keeps the
+// window's edge visible against what is behind it; none when maximized.
+ui_window_border :: () {
+    #if !SYSTEM_WINDOW_BORDER {
+        if window_frame.maximized return;
+        dl := ImGui.GetForegroundDrawList();
+        dl.AddRect(dl, .{0, 0}, .{cast(float) app.width, cast(float) app.height}, col32(UI_WINDOW_BORDER));
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 // Windows side of the platform layer (src/platform/platform.jai lists the calls):
-// per-monitor DPI, the wide command line, the waitable frame timer, the monitor's
-// refresh rate, message boxes, the comdlg32 file dialogs and environment variables.
+// per-monitor DPI, the window frame, the wide command line, the waitable frame timer,
+// the monitor's refresh rate, message boxes, the comdlg32 file dialogs and environment
+// variables.
 
 // ---------------------------------------------------------------------------
 // Per-monitor DPI (DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2). Window sizes are physical pixels; the UI scale follows the
@@ -30,7 +31,81 @@ heartview_window_proc :: (hwnd: HWND, message: u32, wParam: WPARAM, lParam: LPAR
         SetWindowPos(hwnd, null, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
+    if message == WM_NCCALCSIZE {
+        // The client area is the whole window: no system title bar or border. A
+        // maximized window hangs over the monitor by its (invisible) resize border on
+        // every side; keep the client area on the monitor.
+        if IsZoomed(hwnd) {
+            dpi := GetDpiForWindow(hwnd);
+            pad := GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+            fx  := GetSystemMetricsForDpi(SM_CXFRAME, dpi) + pad;
+            fy  := GetSystemMetricsForDpi(SM_CYFRAME, dpi) + pad;
+            r := cast(*RECT) lParam;   // wParam TRUE: NCCALCSIZE_PARAMS.rgrc[0]; FALSE: the RECT
+            r.left += fx; r.right -= fx; r.top += fy; r.bottom -= fy;
+        }
+        return 0;
+    }
+    if message == WM_NCHITTEST {
+        p := POINT.{cast,trunc(s16) (lParam & 0xFFFF), cast,trunc(s16) ((lParam >> 16) & 0xFFFF)};
+        ScreenToClient(hwnd, *p);
+        hit := window_hit_test(cast(float) p.x, cast(float) p.y, IsZoomed(hwnd) != 0);
+        if hit == {
+            case .CAPTION;      return HTCAPTION;
+            case .LEFT;         return HTLEFT;
+            case .RIGHT;        return HTRIGHT;
+            case .TOP;          return HTTOP;
+            case .BOTTOM;       return HTBOTTOM;
+            case .TOP_LEFT;     return HTTOPLEFT;
+            case .TOP_RIGHT;    return HTTOPRIGHT;
+            case .BOTTOM_LEFT;  return HTBOTTOMLEFT;
+            case .BOTTOM_RIGHT; return HTBOTTOMRIGHT;
+        }
+        return HTCLIENT;
+    }
+    if message == WM_GETMINMAXINFO {
+        info := cast(*MINMAXINFO) lParam;
+        info.ptMinTrackSize = .{WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT};
+        return 0;
+    }
     return MyWindowProc(hwnd, message, wParam, lParam);
+}
+
+// ---------------------------------------------------------------------------
+// The window frame (src/window_frame.jai). The window keeps WS_OVERLAPPEDWINDOW, so
+// Windows still moves, snaps, maximizes, animates and resizes it as any other window,
+// but WM_NCCALCSIZE gives the whole window to the client area, and WM_NCHITTEST tells
+// Windows where heartview's title bar and resize borders are. DWM keeps the shadow and,
+// on Windows 11, the rounded corners and the thin border.
+
+SYSTEM_WINDOW_HIT_TEST :: true;   // Windows moves and resizes the window (WM_NCHITTEST)
+SYSTEM_WINDOW_BORDER   :: true;   // DWM draws the window's border and shadow
+
+// width x height: the window size, centered in the work area of its monitor.
+window_frame_init :: (window: Window_Type, width: s32, height: s32, maximized: bool) {
+    x, y: s32;
+    info: MONITORINFO;
+    info.cbSize = size_of(MONITORINFO);
+    if GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), *info) {
+        work := info.rcWork;
+        x = work.left + max((work.right - work.left - width) / 2, 0);
+        y = work.top + max((work.bottom - work.top - height) / 2, 0);
+    }
+    margins := MARGINS.{1, 1, 1, 1};   // a sliver of DWM frame under the client area: the shadow
+    DwmExtendFrameIntoClientArea(window, *margins);
+    SetWindowPos(window, null, x, y, width, height, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
+    if maximized  ShowWindow(window, SW_MAXIMIZE);
+}
+
+window_is_maximized :: (window: Window_Type) -> bool {
+    return IsZoomed(window) != 0;
+}
+
+window_minimize :: (window: Window_Type) {
+    ShowWindow(window, SW_MINIMIZE);
+}
+
+window_toggle_maximized :: (window: Window_Type) {
+    ShowWindow(window, ifx IsZoomed(window) then SW_RESTORE else SW_MAXIMIZE);
 }
 
 // ---------------------------------------------------------------------------
@@ -147,6 +222,27 @@ CommandLineToArgvW      :: (command_line: *u16, arg_count: *s32) -> **u16 #forei
 SetProcessDpiAwarenessContext :: (value: DPI_AWARENESS_CONTEXT) -> BOOL #foreign platform_user32;
 GetDpiForWindow :: (hwnd: HWND) -> u32 #foreign platform_user32;
 IsIconic        :: (hwnd: HWND) -> BOOL #foreign platform_user32;
+IsZoomed        :: (hwnd: HWND) -> BOOL #foreign platform_user32;
+GetSystemMetricsForDpi :: (index: s32, dpi: u32) -> s32 #foreign platform_user32;
+
+platform_dwmapi :: #library,system "dwmapi";
+MARGINS :: struct { left, right, top, bottom: s32; }
+DwmExtendFrameIntoClientArea :: (hwnd: HWND, margins: *MARGINS) -> HRESULT #foreign platform_dwmapi;
+
+MINMAXINFO :: struct {
+    ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize: POINT;
+}
+
+HTCLIENT      :: 1;
+HTCAPTION     :: 2;
+HTLEFT        :: 10;
+HTRIGHT       :: 11;
+HTTOP         :: 12;
+HTTOPLEFT     :: 13;
+HTTOPRIGHT    :: 14;
+HTBOTTOM      :: 15;
+HTBOTTOMLEFT  :: 16;
+HTBOTTOMRIGHT :: 17;
 
 FHIR_FILE_FILTER :: "FHIR JSON Bundle (*.json)\0*.json\0All files (*.*)\0*.*\0\0";
 

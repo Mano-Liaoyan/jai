@@ -46,4 +46,5 @@ UI_OVERLAY_PAD   :: 12.0;   // inside callouts, the banner and the toggle
 UI_MODAL_PAD     :: 24.0;
 UI_POPOVER_PAD   :: 16.0;
 UI_TOOLTIP_PAD   :: Vector2.{12, 8};
+UI_CAPTION_BUTTON_W :: 46.0;   // the window's minimize / maximize / close buttons, the top bar's full height
 UI_ROUNDING      :: 6.0;    // cards, callouts, popovers; controls 4, modals 8

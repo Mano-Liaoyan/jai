@@ -4,6 +4,12 @@
 //   platform_init()                                  before the window is created
 //   window_dpi(window) -> u32                        96 = 100 %
 //   window_is_minimized(window) -> bool
+//   window_frame_init(window, width, height, maximized)   no system title bar (src/window_frame.jai)
+//   window_is_maximized(window) -> bool, window_minimize(window), window_toggle_maximized(window)
+//   SYSTEM_WINDOW_HIT_TEST                           true: the system asks window_hit_test (Windows);
+//                                                    false: window_frame_update starts moves and resizes
+//                                                    with window_begin_move_resize / window_set_hit_cursor
+//   SYSTEM_WINDOW_BORDER                             true: the system draws the window's border
 //   monitor_refresh_hz(window) -> float              60 if unknown
 //   precise_sleep_init(), precise_sleep(seconds)     for the frame cap
 //   command_line_arguments_utf8() -> [] string       heap

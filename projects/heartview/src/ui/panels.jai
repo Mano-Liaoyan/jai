@@ -1,5 +1,6 @@
-// The fixed panels (§6): top bar with the patient header and the help popover, the
-// left "Case log" panel, and the footer with the disclaimer and the file buttons.
+// The fixed panels (§6): top bar with the patient header, the help popover and the
+// window's caption buttons (it is the window's title bar, src/window_frame.jai), the left
+// "Case log" panel, and the footer with the disclaimer and the file buttons.
 
 ui_top_bar :: () {
     s := ui.scale;
@@ -19,9 +20,19 @@ ui_top_bar :: () {
     // The patient header sits on the body line's baseline, the product on the title's.
     baseline := baseline_centered(.BODY, mid);
     title_baseline := baseline_centered(.TITLE, mid);
+    // Right to left: the caption buttons flush with the window's top-right corner (so a
+    // maximized window's corner pixel is Close), then the help button. Neither moves the
+    // window; the rest of the bar does.
+    button_w  := floor(UI_CAPTION_BUTTON_W * s);
+    caption_x := w - 3 * button_w;
     r := floor(16 * s);   // the help button
-    center := Vector2.{w - floor(UI_PANEL_PAD_X * s) - r, mid};
+    center := Vector2.{caption_x - floor(UI_GROUP_GAP * s) - r, mid};
     limit := center.x - r - floor(UI_PANEL_PAD_X * s);
+    window_frame_begin_controls(h);
+    window_frame_add_control(caption_x, 0, w - caption_x, h);
+    window_frame_add_control(center.x - r, center.y - r, 2 * r, 2 * r);
+    // At the smallest sizes and largest scales the header gives way to the buttons.
+    ImGui.PushClipRect(.{0, 0}, .{max(center.x - r - floor(UI_ITEM_GAP * s), 0), h}, true);
 
     p := *app.the_case.patient;
     name := "No patient";
@@ -76,8 +87,9 @@ ui_top_bar :: () {
         x += label_gap;
         x = draw_text_on_baseline(dl, .BODY, x, baseline, UI_TEXT, values[it]);
     }
+    ImGui.PopClipRect();
 
-    // Help "?" on the right.
+    // Help "?".
     ImGui.SetCursorScreenPos(center - Vector2.{r, r});
     if ImGui.InvisibleButton("##help", .{r * 2, r * 2})  ImGui.OpenPopup("##helppopover");
     hovered := ImGui.IsItemHovered();
@@ -87,11 +99,71 @@ ui_top_bar :: () {
     draw_text(dl, .BODY_STRONG, .{floor(center.x - q.x * 0.5), floor(center.y - q.y * 0.5)}, UI_TEXT, "?");
     if hovered && !open  ui_simple_tooltip("Controls and shortcuts");
 
-    ui_help_popover(w - floor(UI_ITEM_GAP * 2 * s), h + floor(UI_ITEM_GAP * s));
+    ui_help_popover(center.x + r, h + floor(UI_ITEM_GAP * s));
+
+    ui_caption_buttons(dl, caption_x, button_w, h);
     ImGui.End();
 }
 
 #scope_file
+
+// Minimize, maximize / restore and close, drawn the same on every OS: thin line icons,
+// a light wash on hover and a red Close.
+ui_caption_buttons :: (dl: *ImGui.ImDrawList, x: float, button_w: float, h: float) {
+    s := ui.scale;
+    t := max(floor(s), 1.0);    // icon stroke, whole pixels
+    half := floor(5 * s);       // icons are 10 logical px
+    o := ifx cast(int) t % 2 then 0.5 else 0.0;   // odd strokes on pixel centers
+    maximized := window_frame.maximized;
+    for b: 0..2 {
+        pos := Vector2.{x + b * button_w, 0};
+        ImGui.SetCursorScreenPos(pos);
+        ImGui.PushID(cast(s32) b);
+        clicked := ImGui.InvisibleButton("##caption", .{button_w, h});
+        ImGui.PopID();
+        hovered := ImGui.IsItemHovered();
+        held    := ImGui.IsItemActive();
+        close   := b == 2;
+
+        if hovered || held {
+            bg := ifx close then ui_hex(0xc42b1c, ifx held then 0.85 else 1.0)
+                  else ui_hex(0xffffff, ifx held then 0.05 else 0.09);
+            dl.AddRectFilled(dl, pos, pos + Vector2.{button_w, h}, col32(bg));
+        }
+        color := col32(ifx close && (hovered || held) then ui_hex(0xffffff) else UI_TEXT);
+        cx := floor(pos.x + button_w * 0.5);
+        cy := floor(h * 0.5);
+        if b == {
+          case 0;   // minimize: a dash
+            dl.AddLine(dl, .{cx - half, cy + o}, .{cx + half, cy + o}, color, t);
+          case 1;
+            if maximized {
+                // restore: a square with a second one behind it, up and to the right
+                g := floor(2 * s);
+                dl.AddRect(dl, .{cx - half, cy - half + g}, .{cx + half - g, cy + half}, color, 0, .None, t);
+                dl.AddLine(dl, .{cx - half + g + o, cy - half + g}, .{cx - half + g + o, cy - half + o}, color, t);
+                dl.AddLine(dl, .{cx - half + g, cy - half + o}, .{cx + half - o, cy - half + o}, color, t);
+                dl.AddLine(dl, .{cx + half - o, cy - half}, .{cx + half - o, cy + half - g - o}, color, t);
+                dl.AddLine(dl, .{cx + half, cy + half - g - o}, .{cx + half - g, cy + half - g - o}, color, t);
+            } else {
+                // maximize: a square
+                dl.AddRect(dl, .{cx - half, cy - half}, .{cx + half, cy + half}, color, 0, .None, t);
+            }
+          case 2;   // close: a cross
+            dl.AddLine(dl, .{cx - half, cy - half}, .{cx + half, cy + half}, color, t);
+            dl.AddLine(dl, .{cx - half, cy + half}, .{cx + half, cy - half}, color, t);
+        }
+
+        if hovered && !held && ImGui.IsItemHovered(.DelayNormal) {
+            ui_simple_tooltip(ifx b == 0 then "Minimize" else ifx b == 1 then (ifx maximized then "Restore" else "Maximize") else "Close");
+        }
+        if clicked {
+            if b == 0       window_minimize(app.window);
+            else if b == 1  window_toggle_maximized(app.window);
+            else            app.quit = true;
+        }
+    }
+}
 
 // The product mark: a cyan ring around a small heart-shaped pair of dots.
 ui_logo :: (dl: *ImGui.ImDrawList, center: Vector2, size: float) {

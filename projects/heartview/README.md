@@ -61,8 +61,8 @@ heartview [case.json] [--size WxH] [--camera yaw,pitch,distance[,x,y,z][,ortho|p
   right-dominant patient with three-vessel disease: LAD prox 80 %, CX dist 75 %, RCA mid
   90 %, D1 40 %, and a retrograde LAD mid → PDA collateral). The arguments are read as
   Unicode (on Windows from `GetCommandLineW`), so a path with any characters works.
-- `--size 1920x1080`: initial window size in physical pixels (default 1600x900, at
-  least 640x480).
+- `--size 1920x1080`: open a window of this size in physical pixels (at least 640x480)
+  instead of maximized. Restoring a maximized window gives 1600x900.
 - `--camera 35,25,190`: initial view: yaw and pitch in degrees, the perspective eye
   distance in mm (it sets the zoom in both projections), an optional pivot point in
   model mm, and an optional `ortho` (default) or `persp`. Handy for screenshots.
@@ -130,9 +130,11 @@ warnings and skipped resources.
 
 ![heartview: Case log, procedure summary with graft and collateral callouts](docs/ui_preview.png)
 
-- **Top bar**: heartview and the view name, the patient header (name, ID, date of
-  birth with the age, sex at birth) and the **?** popover with every control and
-  shortcut.
+- **Top bar**, which is also the window's title bar: heartview and the view name, the
+  patient header (name, ID, date of birth with the age, sex at birth), the **?** popover
+  with every control and shortcut, and the window's minimize / maximize / close
+  buttons. heartview draws them itself, the same on Windows and Linux, and opens
+  maximized.
 - **Case log** (left): the coronary dominance (Right / Left), the add-event buttons
   (Stenosis / Graft / Collateral), and one card per finding in the order they were
   logged: band color dot, segment, value, type. Click a card to select it; the selected
@@ -188,6 +190,9 @@ desktop's `Xft.dpi` (one scale for the whole X screen), read at startup. The sca
 | `Delete` | Delete the selection |
 | `Esc` | Cancel the pending click or popup; again, back to Select; in Select, clear the selection |
 | `Ctrl+O` / `Ctrl+S` | Open… / Export FHIR (native file dialogs) |
+| Drag the top bar | Move the window (snapping and tiling as the system's) |
+| Double-click the top bar | Maximize / restore |
+| Drag a window edge or corner | Resize (not when maximized) |
 
 - While an add tool is active, a banner in a corner of the viewport that the heart
   doesn't cover says what to click next ("Step 1 of 2"), shows any feedback, and has
@@ -228,7 +233,9 @@ build.jai               app build + shader compilation (dxc -> embedded SPIR-V),
 shaders/                HLSL passes (mesh, regions, composite, SMAA edges / weights / blend, final, lines, ImGui)
 shaders/smaa/           the reference SMAA, unmodified: SMAA.hlsl, AreaTex.h, SearchTex.h, LICENSE.txt
 src/main.jai            window, frame loop, viewport, wiring (Case -> perfusion -> meshes -> render), file open/export
-src/platform/           the OS layer, one file per OS (windows.jai, linux.jai): DPI, frame-cap sleep, refresh
+src/window_frame.jai    the self-drawn title bar's behavior: hit test (title bar, caption buttons, resize border),
+                        moves and resizes through the window manager
+src/platform/           the OS layer, one file per OS (windows.jai, linux.jai): DPI, window frame, frame-cap sleep, refresh
                         rate, command line, environment, message box, system font, file dialogs
 src/selftest.jai        --selftest driver
 src/bench.jai           --bench driver and report

@@ -53,6 +53,7 @@
 #load "selftest.jai";
 #load "bench.jai";
 #load "platform/platform.jai";
+#load "window_frame.jai";
 
 WINDOW_WIDTH  :: 1600;
 WINDOW_HEIGHT :: 900;
@@ -143,6 +144,7 @@ main :: () {
     camera_arg := "";
     render_scale: float;   // 0: the renderer's default for the GPU
     window_w, window_h: s32 = WINDOW_WIDTH, WINDOW_HEIGHT;
+    size_given := false;
     for args {
         if it_index == 0 continue;
         if it == "--camera" && it_index + 1 < args.count { camera_arg = args[it_index + 1]; continue; }
@@ -151,7 +153,7 @@ main :: () {
             if parts.count == 2 {
                 w, ok_w := string_to_int(parts[0]);
                 h, ok_h := string_to_int(parts[1]);
-                if ok_w && ok_h && w >= 640 && h >= 480 { window_w, window_h = cast(s32) w, cast(s32) h; }
+                if ok_w && ok_h && w >= WINDOW_MIN_WIDTH && h >= WINDOW_MIN_HEIGHT { window_w, window_h = cast(s32) w, cast(s32) h; size_given = true; }
             }
             continue;
         }
@@ -196,6 +198,11 @@ main :: () {
         fatal_error("Could not create the window.");
     }
     ui.window_dpi = window_dpi(app.window);
+    // heartview draws its own title bar (src/window_frame.jai). It opens maximized, except
+    // at an explicit --size and under --selftest / --bench, which measure a fixed size.
+    window_frame_init(app.window, window_w, window_h, maximized = !size_given && !selftest.enabled && !bench.enabled);
+    _, _, actual_w, actual_h, size_ok := get_dimensions(app.window, false);
+    if size_ok  window_w, window_h = cast(s32) actual_w, cast(s32) actual_h;
 
     ok, error := renderer_init(app.window, window_w, window_h);
     if !ok {
@@ -236,6 +243,10 @@ main :: () {
 
         imgui_new_frame(dt);
         bench_mark(.IMGUI);
+
+        mx, my, mouse_ok := get_mouse_pointer_position(app.window, false);
+        if !mouse_ok  mx, my = -1, -1;
+        window_frame_update(cast(float) mx, cast(float) my);
 
         handle_input();
         selftest_update();
@@ -760,7 +771,7 @@ handle_input :: () {
         }
         if is_mouse {
             if it.key_pressed {
-                if !ui_mouse && inside  app_mouse_down(button, app.mouse_x, app.mouse_y);
+                if !ui_mouse && inside && !window_frame.took_press  app_mouse_down(button, app.mouse_x, app.mouse_y);
             } else {
                 app_mouse_up(button, app.mouse_x, app.mouse_y);
             }
