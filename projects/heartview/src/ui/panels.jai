@@ -368,9 +368,24 @@ ui_finding_card :: (ref: Finding_Ref) -> bool {
     editor_h := ifx selected then card_editor_height(ref) else 0.0;
     card_h := head_h + editor_h;
 
+    // Hovered also while the mouse button is held on the card or its delete button (the
+    // held item is active, which a plain IsWindowHovered treats as blocking).
+    hovered := ImGui.IsMouseHoveringRect(pos, pos + Vector2.{width, card_h}) && ImGui.IsWindowHovered(.AllowWhenBlockedByActiveItem);
+
+    // The delete button sits on the card's click area. It is submitted first: where two
+    // items overlap, ImGui gives the hover and the click to the earlier one, so a click on
+    // it deletes instead of selecting. It shows while the card is hovered or selected.
+    del_size := floor(UI_ROW_H * s);
+    del_pos  := Vector2.{pos.x + width - floor(UI_ITEM_GAP * s) - del_size, floor(pos.y + (head_h - del_size) * 0.5)};
+    show_delete := hovered || selected;
+    delete, del_hovered := false, false;
+    if show_delete {
+        ImGui.SetCursorScreenPos(del_pos);
+        delete = ImGui.InvisibleButton("##delete", .{del_size, del_size});
+        del_hovered = ImGui.IsItemHovered();
+    }
+    ImGui.SetCursorScreenPos(pos);
     clicked := ImGui.InvisibleButton("##card", .{width, head_h});
-    ImGui.SetItemAllowOverlap();
-    hovered := ImGui.IsMouseHoveringRect(pos, pos + Vector2.{width, card_h}) && ImGui.IsWindowHovered();
     hovered_3d := app.hover_finding.kind == ref.kind && app.hover_finding.id == ref.id;
     if hovered  ui.hover_card = ref;
 
@@ -395,10 +410,8 @@ ui_finding_card :: (ref: Finding_Ref) -> bool {
     gap := floor(UI_LINE_GAP * s);
     top := floor(pos.y + (head_h - title_h - sub_h - gap) * 0.5);
 
-    // Right: the value column, then a slot for the delete button (shown while hovered
-    // or selected), so values line up whether or not the button shows.
-    del_size := floor(UI_ROW_H * s);
-    del_pos  := Vector2.{pos.x + width - floor(UI_ITEM_GAP * s) - del_size, floor(pos.y + (head_h - del_size) * 0.5)};
+    // Right: the value column, then the slot of the delete button, so values line up
+    // whether or not the button shows.
     value_right := del_pos.x - floor(UI_LINE_GAP * s);
     value_w := ifx value.count then numeric_width(.NUMERIC, value) + floor(12 * s) else 0.0;
 
@@ -409,11 +422,7 @@ ui_finding_card :: (ref: Finding_Ref) -> bool {
         baseline := top + ui.fonts[Type_Style.BODY].Ascent;
         draw_numeric(dl, .NUMERIC, value_right, line_top_for_baseline(.NUMERIC, baseline), ifx in_dominance then UI_TEXT else UI_MUTED, value);
     }
-    delete := false;
-    if hovered || selected {
-        ImGui.SetCursorScreenPos(del_pos);
-        delete = ImGui.InvisibleButton("##delete", .{del_size, del_size});
-        del_hovered := ImGui.IsItemHovered();
+    if show_delete {
         if del_hovered {
             dl.AddRectFilled(dl, del_pos, del_pos + Vector2.{del_size, del_size}, col32(ui_hex(0x3d3d3d)), 4 * s);
             ui_simple_tooltip("Delete (Del)");
