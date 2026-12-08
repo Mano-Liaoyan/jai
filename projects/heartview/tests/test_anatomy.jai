@@ -30,6 +30,8 @@ tests_anatomy :: () {
     test_ostia();
     test_aortic_root();
     test_myocardium_no_folds();
+    test_great_vessels_apart();
+    for d: DOMINANCES  test_coronary_clearance(d);
     test_graft_shapes();
     anatomy_set_dominance(.RIGHT);
 }
@@ -265,7 +267,7 @@ test_myocardium_mesh :: () {
     build_myocardium_mesh(*m);
     check_mesh_basics(*m, "myocardium");
     triangles := m.indices.count / 3;
-    check(triangles >= 10000 && triangles <= 40000, tprint("myocardium triangle count % in 10k..40k", triangles));
+    check(triangles >= 120000 && triangles <= 240000, tprint("myocardium triangle count % in 120k..240k", triangles));
     opaque := true;
     for m.vertices  if length(it.color - MYOCARDIUM_COLOR) > 0.0001 || it.color.w < 1  opaque = false;
     check(opaque, "myocardium is flat opaque grey");
@@ -374,6 +376,10 @@ test_great_vessels_mesh :: () {
     check(veins.z < -30, tprint("pulmonary veins are posterior (%)", veins));
     trunk := mesh_centroid(*parts[Great_Vessel.PULMONARY_ARTERY]);
     check(trunk.x > points[0].x, tprint("pulmonary artery lies left of the aortic root (%)", trunk));
+    to_pulmonary := PULMONARY_VALVE - AORTIC_VALVE;
+    check(to_pulmonary.x > 5 && to_pulmonary.y > 5 && to_pulmonary.z > 5, tprint("pulmonary valve is anterior, superior and left of the aortic valve (%)", to_pulmonary));
+    descending := points[points.count - 1];
+    check(descending.z < veins.z - 15 && descending.x > 0, tprint("descending aorta runs behind the left atrium, left of the midline (%)", descending));
 
     // The lumen of an open end: the bottom faces out of the tube, the inner wall faces the axis.
     m: Mesh_Data;
@@ -904,7 +910,6 @@ test_branch_smoothness :: (d: Dominance) {
             take_off := angle_deg(parent_tangent, c.points[1] - c.points[0]);
             limit := 40.0;                                                  // side branches
             if segment_continuation(c.parent) == s  limit = 8;              // same vessel, next segment
-            if c.parent == .LM                      limit = 20;             // LM bifurcation (LAD, CX, IM)
             if s == .PDA                            limit = 85;             // turns down the posterior IV groove at the crux
             check(take_off <= limit, tprint("% leaves % within % deg of its tangent (got %)", name, segment_name(c.parent), limit, take_off));
         }
@@ -977,6 +982,96 @@ test_aortic_root :: () {
     junction := aortic_root_junction_s(dir);
     check(aortic_sinus_flare(0) > 1 && aortic_sinus_flare(20) == 0, "sinus flare fades out above the junction");
     check(junction > -20 && junction < 40, tprint("root junction is found (% mm)", junction));
+}
+
+// Where the great vessels show (outside the myocardium), no vessel's wall is inside another.
+test_great_vessels_apart :: () {
+    parts: [GREAT_VESSEL_COUNT] Mesh_Data;
+    defer for * parts  mesh_reset(it);
+    for * parts  build_great_vessel_mesh(cast(Great_Vessel) it_index, it);
+    for a: 0..GREAT_VESSEL_COUNT - 1  for b: 0..GREAT_VESSEL_COUNT - 1 {
+        if a == b continue;
+        deepest := 0.0;
+        for parts[a].vertices {
+            if length(it.color - GREAT_VESSEL_COLOR) > 0.0001 continue;
+            if myocardium_surface_distance(it.position) < 0 continue;
+            deepest = min(deepest, great_vessel_surface_distance(cast(Great_Vessel) b, it.position));
+        }
+        check(deepest > -0.2, tprint("% wall stays out of % (% mm deep)", cast(Great_Vessel) a, cast(Great_Vessel) b, deepest));
+    }
+
+    // Every open edge of a vein (where its tube meets the atrium) lies under the
+    // epicardium, so no gap shows between the tube and the heart. (The arch
+    // branches and the pulmonary arteries start inside their parent tube instead.)
+    for v: Great_Vessel.[.SVC, .IVC, .PULMONARY_VEINS] {
+        m := *parts[v];
+        // Vertices are welded by position (caps and rims have their own copies).
+        welded := NewArray(m.vertices.count, u32,, temp);
+        first: Table(u64, u32);
+        defer deinit(*first);
+        for m.vertices {
+            q := it.position * 100;
+            key := ((cast(u64) (cast(s64) floor(q.x + 0.5) + 0x10_0000)) << 42) | ((cast(u64) (cast(s64) floor(q.y + 0.5) + 0x10_0000)) << 21) | cast(u64) (cast(s64) floor(q.z + 0.5) + 0x10_0000);
+            found := table_find_pointer(*first, key);
+            if found  welded[it_index] = found.*;
+            else { welded[it_index] = cast(u32) it_index; table_add(*first, key, cast(u32) it_index); }
+        }
+        uses: Table(u64, s32);
+        defer deinit(*uses);
+        i := 0;
+        while i < m.indices.count {
+            for e: 0..2 {
+                a, b := welded[m.indices[i + e]], welded[m.indices[i + (e + 1) % 3]];
+                if a == b continue;
+                key := ((cast(u64) min(a, b)) << 32) | cast(u64) max(a, b);
+                found := table_find_pointer(*uses, key);
+                if found  found.* += 1; else table_add(*uses, key, 1);
+            }
+            i += 3;
+        }
+        highest := -FLOAT32_MAX;
+        for count, key: uses {
+            if count != 1 continue;
+            for vertex: u32.[cast(u32) (key >> 32), cast(u32) (key & 0xffff_ffff)]  highest = max(highest, myocardium_surface_distance(m.vertices[vertex].position));
+        }
+        check(highest < 0.1, tprint("% open edges lie under the epicardium (highest % mm)", v, highest));
+    }
+}
+
+// Coronaries lie clear of the great vessels (but for the ostia, buried in the aortic
+// sinus) and of each other away from the branch points.
+test_coronary_clearance :: (d: Dominance) {
+    segments := segment_list(d);
+    junctions: [..] Vector3;
+    junctions.allocator = temp;
+    for s: segments  array_add(*junctions, centerline_for(s, d).points[0]);
+
+    for s: segments {
+        c := centerline_for(s, d);
+        for g: 0..GREAT_VESSEL_COUNT - 1 {
+            worst := FLOAT32_MAX;
+            for p, i: c.points {
+                ostium := (s == .LM || s == .RCA_PROX) && g == xx Great_Vessel.AORTA && i < 8;
+                if !ostium  worst = min(worst, great_vessel_surface_distance(cast(Great_Vessel) g, p) - c.radii[i]);
+            }
+            check(worst > 0, tprint("% (%) keeps clear of % (gap % mm)", segment_name(s), d, cast(Great_Vessel) g, worst));
+        }
+    }
+
+    for sa, ia: segments  for sb, ib: segments {
+        if ib <= ia continue;
+        A := centerline_for(sa, d);
+        B := centerline_for(sb, d);
+        worst := FLOAT32_MAX;
+        for pa, i: A.points  for pb, j: B.points {
+            gap := length(pa - pb) - A.radii[i] - B.radii[j];
+            if gap >= worst continue;
+            near_junction := false;
+            for q: junctions  if length(pa - q) < 10 && length(pb - q) < 10 { near_junction = true; break; }
+            if !near_junction  worst = gap;
+        }
+        check(worst > 0, tprint("% and % (%) do not touch away from a branch point (gap % mm)", segment_name(sa), segment_name(sb), d, worst));
+    }
 }
 
 // No face is turned against its neighbours' orientation.

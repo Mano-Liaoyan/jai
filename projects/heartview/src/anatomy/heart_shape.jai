@@ -7,6 +7,9 @@
 // apex points down, left and forward.
 
 #import "Hash_Table";
+#import "Thread";
+#import "System";
+#import "Atomics";
 
 // Signed distance (mm, approximate) to the epicardial surface; negative inside.
 myocardium_surface_distance :: (p: Vector3) -> float {
@@ -88,14 +91,20 @@ heart_local_cylinder_coords :: (q: Vector3) -> y: float, theta_deg: float {
 // Newton steps along the gradient to signed distance `offset` (heart-local).
 heart_local_project :: (q: Vector3, offset: float) -> Vector3 { return project_local(q, offset); }
 
+// Valve points in model space (great_vessels.jai roots the aorta and the pulmonary trunk
+// there): the pulmonary valve lies anterior, superior and left of the aortic valve.
+AORTIC_VALVE    :: #run heart_to_model(.{-3, 32, -3});
+PULMONARY_VALVE :: #run AORTIC_VALVE + Vector3.{18, 18, 21};
+
 MYOCARDIUM_COLOR :: Vector4.{0.165, 0.169, 0.173, 1};   // #2a2b2c, opaque (§6; display value)
 
-// Closed surface, outward unit normals, CCW front faces, ~20k triangles.
+// Closed surface, outward unit normals, CCW front faces, ~180k triangles.
 //
 // Marching tetrahedra over the signed distance field on a regular grid (each
 // cube split into the 6 Kuhn tetrahedra, which match across neighbouring
 // cubes). The result is a closed 2-manifold that cannot fold over itself, and
-// every vertex is refined onto the true surface along its grid edge.
+// every vertex is refined onto the true surface along its grid edge. The field
+// work (sampling, refining, normals) is spread over the CPU cores.
 build_myocardium_mesh :: (out: *Mesh_Data) {
     mesh_reset(out);
 
@@ -105,16 +114,37 @@ build_myocardium_mesh :: (out: *Mesh_Data) {
     g.nz = cast(int) ceil((GRID_MAX.z - GRID_MIN.z) / GRID_STEP) + 1;
     g.values = NewArray(g.nx * g.ny * g.nz, float);
     defer array_free(g.values);
-    defer array_reset(*g.positions);
+    defer array_reset(*g.edges);
     defer array_reset(*g.triangles);
+    defer array_reset(*g.outwards);
     defer deinit(*g.edge_vertex);
-    table_ensure_space(*g.edge_vertex, 32768);
+    table_ensure_space(*g.edge_vertex, 262144);
 
-    for k: 0..g.nz - 1  for j: 0..g.ny - 1  for i: 0..g.nx - 1 {
-        d := heart_field(grid_point(i, j, k));
-        if d == 0  d = 0.00001;   // every grid point strictly inside or outside
-        g.values[grid_index(*g, i, j, k)] = d;
-    }
+    // The field is sampled exactly only near the surface: a coarse pass finds the
+    // cells that are far from it, whose fine points just take the coarse sign.
+    g.cx = (g.nx - 1) / COARSE + 2;
+    g.cy = (g.ny - 1) / COARSE + 2;
+    g.cz = (g.nz - 1) / COARSE + 2;
+    g.coarse = NewArray(g.cx * g.cy * g.cz, float);
+    defer array_free(g.coarse);
+    parallel_for(g.cz, *g, (g: *Surface_Grid, k: int) {
+        for j: 0..g.cy - 1  for i: 0..g.cx - 1  g.coarse[(k * g.cy + j) * g.cx + i] = heart_field(grid_point(i * COARSE, j * COARSE, k * COARSE));
+    });
+    parallel_for(g.nz, *g, (g: *Surface_Grid, k: int) {
+        FAR :: 1.5 * COARSE * GRID_STEP * 1.7320508;   // beyond this, a whole coarse cell is on one side
+        ck := k / COARSE;
+        for j: 0..g.ny - 1  for i: 0..g.nx - 1 {
+            ci, cj := i / COARSE, j / COARSE;
+            nearest := FLOAT32_MAX;
+            for c: 0..7 {
+                v := g.coarse[((ck + ((c >> 2) & 1)) * g.cy + cj + ((c >> 1) & 1)) * g.cx + ci + (c & 1)];
+                if abs(v) < abs(nearest)  nearest = v;
+            }
+            d := ifx abs(nearest) > FAR then nearest else heart_field(grid_point(i, j, k));
+            if d == 0  d = 0.00001;   // every grid point strictly inside or outside
+            g.values[grid_index(g, i, j, k)] = d;
+        }
+    });
 
     // Kuhn decomposition: tetrahedra 0 -> e_a -> e_a + e_b -> 7 for every axis order.
     KUHN :: int.[0,1,3,7,  0,1,5,7,  0,2,3,7,  0,2,6,7,  0,4,5,7,  0,4,6,7];
@@ -146,27 +176,38 @@ build_myocardium_mesh :: (out: *Mesh_Data) {
             if n_in == 1 || n_out == 1 {
                 lone   := ifx n_in == 1 then inside[0] else outside[0];
                 others := ifx n_in == 1 then outside else inside;
-                emit_triangle(*g, edge_vertex(*g, lone, others[0]), edge_vertex(*g, lone, others[1]), edge_vertex(*g, lone, others[2]), outward);
+                add_triangle(*g, edge_vertex(*g, lone, others[0]), edge_vertex(*g, lone, others[1]), edge_vertex(*g, lone, others[2]), outward);
             } else {
                 a, b := inside[0], inside[1];
                 c, d := outside[0], outside[1];
                 ac := edge_vertex(*g, a, c); ad := edge_vertex(*g, a, d);
                 bd := edge_vertex(*g, b, d); bc := edge_vertex(*g, b, c);
-                emit_triangle(*g, ac, ad, bd, outward);
-                emit_triangle(*g, ac, bd, bc, outward);
+                add_triangle(*g, ac, ad, bd, outward);
+                add_triangle(*g, ac, bd, bc, outward);
             }
         }
     }
 
-    array_reserve(*out.vertices, g.positions.count);
-    for g.positions {
-        v: Vertex;
-        v.position = heart_to_model(it);
-        v.normal   = heart_to_model(heart_local_normal(it));
-        v.color    = MYOCARDIUM_COLOR;
-        array_add(*out.vertices, v);
+    // Every vertex onto the true surface along its grid edge, with the field's normal.
+    array_resize(*out.vertices, g.edges.count, initialize = false);
+    g.out = out;
+    parallel_for((g.edges.count + 255) / 256, *g, (g: *Surface_Grid, chunk: int) {
+        for e: chunk * 256..min(chunk * 256 + 256, g.edges.count) - 1 {
+            q := refine_on_edge(g, g.edges[e].lo, g.edges[e].hi);
+            g.out.vertices[e] = .{heart_to_model(q), heart_to_model(heart_local_normal(q)), MYOCARDIUM_COLOR};
+        }
+    });
+
+    // Faces turned to the outward side of their tetrahedron.
+    array_reserve(*out.indices, g.triangles.count);
+    for t: 0..g.outwards.count - 1 {
+        a, b, c := g.triangles[3 * t], g.triangles[3 * t + 1], g.triangles[3 * t + 2];
+        pa := model_to_heart(out.vertices[a].position);
+        pb := model_to_heart(out.vertices[b].position);
+        pc := model_to_heart(out.vertices[c].position);
+        if dot(cross(pb - pa, pc - pa), g.outwards[t]) >= 0  array_add(*out.indices, a, b, c);
+        else                                                  array_add(*out.indices, a, c, b);
     }
-    array_add(*out.indices, ..g.triangles);
 }
 
 #scope_file
@@ -174,14 +215,19 @@ build_myocardium_mesh :: (out: *Mesh_Data) {
 // Heart-local grid around every primitive (plus the smooth-union bulge).
 GRID_MIN  :: Vector3.{-58, -76, -48};
 GRID_MAX  :: Vector3.{ 50,  64,  42};
-GRID_STEP :: 3.0;
+GRID_STEP :: 1.25;
+COARSE    :: 4;      // fine steps per coarse step (the far-from-surface pre-pass)
 
 Surface_Grid :: struct {
     nx, ny, nz:  int;
     values:      [] float;
-    positions:   [..] Vector3;
+    cx, cy, cz:  int;
+    coarse:      [] float;
+    edges:       [..] struct { lo, hi: int; };   // the grid edge of each vertex
     triangles:   [..] u32;
+    outwards:    [..] Vector3;                   // per triangle: its tetrahedron's outward side
     edge_vertex: Table(u64, u32);
+    out:         *Mesh_Data;
 }
 
 grid_point :: (i: int, j: int, k: int) -> Vector3 {
@@ -201,10 +247,16 @@ edge_vertex :: (g: *Surface_Grid, a: int, b: int) -> u32 {
     key := ((cast(u64) lo) << 32) | cast(u64) hi;
     found := table_find_pointer(*g.edge_vertex, key);
     if found return found.*;
+    index := cast(u32) g.edges.count;
+    array_add(*g.edges, .{lo, hi});
+    table_add(*g.edge_vertex, key, index);
+    return index;
+}
 
+// Regula falsi on the true field, staying on the edge.
+refine_on_edge :: (g: *Surface_Grid, lo: int, hi: int) -> Vector3 {
     pa := grid_corner(g, lo);
     pb := grid_corner(g, hi);
-    // Regula falsi on the true field, staying on the edge.
     u0, u1 := 0.0, 1.0;
     f0, f1 := g.values[lo], g.values[hi];
     u := f0 / (f0 - f1);
@@ -214,17 +266,41 @@ edge_vertex :: (g: *Surface_Grid, a: int, b: int) -> u32 {
         if (fu < 0) == (f0 < 0) { u0 = u; f0 = fu; } else { u1 = u; f1 = fu; }
         u = u0 + (u1 - u0) * f0 / (f0 - f1);
     }
-    index := cast(u32) g.positions.count;
-    array_add(*g.positions, lerp(pa, pb, u));
-    table_add(*g.edge_vertex, key, index);
-    return index;
+    return lerp(pa, pb, u);
 }
 
-emit_triangle :: (g: *Surface_Grid, a: u32, b: u32, c: u32, outward: Vector3) {
-    pa := g.positions[a]; pb := g.positions[b]; pc := g.positions[c];
-    if dot(cross(pb - pa, pc - pa), outward) >= 0  array_add(*g.triangles, a, b, c);
-    else                                            array_add(*g.triangles, a, c, b);
+add_triangle :: (g: *Surface_Grid, a: u32, b: u32, c: u32, outward: Vector3) {
+    array_add(*g.triangles, a, b, c);
+    array_add(*g.outwards, outward);
 }
+
+// Runs body(data, i) for i in 0..count-1, spread over the CPU cores.
+parallel_for :: (count: int, data: *$T, body: (data: *T, i: int)) {
+    Job :: struct { data: *T; body: (data: *T, i: int); next: *s64; count: int; }
+    work :: (thread: *Thread) -> s64 {
+        job := cast(*Job) thread.data;
+        while true {
+            i := atomic_add(job.next, 1);
+            if i >= job.count break;
+            job.body(job.data, i);
+        }
+        return 0;
+    }
+    next: s64;
+    job := Job.{data, body, *next, count};
+    threads: [MAX_WORKERS] Thread;
+    workers := clamp(cast(int) get_number_of_processors(), 1, MAX_WORKERS);
+    for 0..workers - 1 {
+        thread_init(*threads[it], work);
+        threads[it].data = *job;
+        thread_start(*threads[it]);
+    }
+    for 0..workers - 1 {
+        thread_is_done(*threads[it], -1);
+        thread_deinit(*threads[it]);
+    }
+}
+MAX_WORKERS :: 16;
 
 TILT_Z :: 38.0 * PI / 180.0;   // apex toward +X (patient's left)
 TILT_X :: -22.0 * PI / 180.0;  // apex toward +Z (anterior)
@@ -233,14 +309,33 @@ TILT_SIN_Z :: #run sin(TILT_Z);
 TILT_COS_X :: #run cos(TILT_X);
 TILT_SIN_X :: #run sin(TILT_X);
 
-// ---- Heart-local primitives (mm) ----
+// ---- Primitives (mm) ----
+// The ventricles and the right atrium are heart-local (they tilt with the long axis).
 LV_C :: Vector3.{ 10, -10, -6 };   LV_R :: Vector3.{ 32, 58, 31 };   LV_TAPER :: 0.42;
 RV_C :: Vector3.{-13,  -4,  9 };   RV_R :: Vector3.{ 32, 46, 25 };   RV_TAPER :: 0.45;
-RVOT_A :: Vector3.{ -4, 12, 15 };  RVOT_B :: Vector3.{ 6, 40, 13 };  RVOT_RADIUS :: 12.0;
 RA_C :: Vector3.{-34,  30, -6 };   RA_R :: Vector3.{ 16, 25, 20 };
-LA_C :: Vector3.{  6,  40, -22 };  LA_R :: Vector3.{ 26, 15, 17 };
-LAA_C :: Vector3.{ 26,  44,  2 };  LAA_R :: Vector3.{ 11, 6, 8 };
 RAA_C :: Vector3.{-30,  42,  6 };  RAA_R :: Vector3.{ 9, 6, 8 };
+// The outflow tract, left atrium and its appendage are placed in model space (as in the
+// body): the infundibulum rises up and to the left to the pulmonary valve, which lies
+// anterior, superior and left of the aortic valve; the left atrium lies behind the aortic
+// root, its roof rising a little to the left (LA_TILT), with a superior and an inferior
+// pulmonary vein on each side; the appendage sits on its upper left border, under the
+// left pulmonary artery and beside the pulmonary trunk, its tip pointing forward.
+RVOT_A :: #run model_to_heart(.{-11, 10, 16});
+RVOT_B :: #run model_to_heart(PULMONARY_VALVE - Vector3.{0, 5, 0});
+RVOT_RADIUS :: 14.0;
+LA_C :: Vector3.{-20, 30, -36};    LA_R :: Vector3.{ 23, 16, 17 };   LA_TILT :: 20.0 * PI / 180.0;   // model space
+LAA_BASE :: Vector3.{ -5, 51, -39 };  LAA_TIP :: Vector3.{ 10, 56, -21 };  LAA_R :: Vector2.{ 6.5, 5 };   // model space: radii across
+LA_COS :: #run cos(LA_TILT);
+LA_SIN :: #run sin(LA_TILT);
+// The appendage is an ellipsoid with its long axis from LAA_BASE to LAA_TIP: frame u
+// along it, v = Y x u (roughly horizontal, radius LAA_R.x), w = u x v (radius LAA_R.y).
+LAA_MID  :: #run (LAA_BASE + LAA_TIP) * 0.5;
+LAA_HALF :: #run length(LAA_TIP - LAA_BASE) * 0.5;
+LAA_U    :: #run normalize(LAA_TIP - LAA_BASE);
+LAA_V    :: #run normalize(cross(Vector3.{0, 1, 0}, LAA_U));
+LAA_W    :: #run cross(LAA_U, LAA_V);
+
 
 GROOVE_K_IV :: 4.0;   // interventricular groove sharpness (smaller = deeper)
 GROOVE_K_AV :: 3.0;   // atrioventricular groove
@@ -254,9 +349,13 @@ field_ventricles :: (q: Vector3) -> float {
 }
 
 field_atria :: (q: Vector3) -> float {
-    a := smin(sd_ellipsoid(q, RA_C, RA_R), sd_ellipsoid(q, LA_C, LA_R), 6);
+    m := heart_to_model(q);
+    la := m - LA_C;
+    la  = .{la.x * LA_COS + la.y * LA_SIN, -la.x * LA_SIN + la.y * LA_COS, la.z};   // rotated by -LA_TILT
+    a := smin(sd_ellipsoid(q, RA_C, RA_R), sd_ellipsoid(la, .{}, LA_R), 6);
     a  = smin(a, sd_ellipsoid(q, RAA_C, RAA_R), 3);
-    return smin(a, sd_ellipsoid(q, LAA_C, LAA_R), 3);
+    p := m - LAA_MID;
+    return smin(a, sd_ellipsoid(.{dot(p, LAA_V), dot(p, LAA_W), dot(p, LAA_U)}, .{}, .{LAA_R.x, LAA_R.y, LAA_HALF}), 3);
 }
 
 heart_field :: (q: Vector3) -> float {

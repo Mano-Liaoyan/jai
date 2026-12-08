@@ -12,13 +12,14 @@ GRAFT_HANDLE_RADIUS :: 3.0;
 GRAFT_COLOR          :: Vector4.{0.098, 0.765, 0.827, 1};
 GRAFT_HANDLE_COLOR   :: Vector4.{0.45, 0.88, 0.93, 1};
 
-// In-situ LIMA/RIMA: fixed internal-mammary points; SVG and free LIMA/RIMA: a
+// In-situ LIMA/RIMA: fixed internal-mammary points on the inner chest wall, in
+// front of the heart; SVG and free LIMA/RIMA: a
 // point on the anterior-right ascending aorta, clear of the pulmonary trunk in
 // the front view; RADIAL a little higher (used when Graft.has_source_point is false).
 default_graft_source :: (kind: Graft_Kind, configuration := Graft_Configuration.IN_SITU) -> Vector3 {
     if kind == {
-        case .LIMA; if configuration == .IN_SITU  return .{ 25, VENTRICULAR_BASE_Y + 40, 30};
-        case .RIMA; if configuration == .IN_SITU  return .{-25, VENTRICULAR_BASE_Y + 40, 30};
+        case .LIMA; if configuration == .IN_SITU  return .{ 25, VENTRICULAR_BASE_Y + 40, 42};
+        case .RIMA; if configuration == .IN_SITU  return .{-25, VENTRICULAR_BASE_Y + 40, 42};
         case .RADIAL;
             wall := aorta_wall_point(42, .{-0.55, 0, 1});
             return wall;
@@ -61,7 +62,7 @@ build_graft_mesh :: (c: *Case, out: *Mesh_Data, only_id: u32 = 0) {
     for g: c.grafts {
         if only_id && g.id != only_id continue;
         if !segment_exists(g.target_segment, c.dominance) continue;
-        graft_curve(c, g, 72, *curve);
+        graft_curve(c, g, 160, *curve);
         color := GRAFT_COLOR;
         array_reset_keeping_memory(*rings);
         aortic := graft_is_aortic(g);
@@ -73,7 +74,7 @@ build_graft_mesh :: (c: *Case, out: *Mesh_Data, only_id: u32 = 0) {
             array_add(*rings, .{curve[0] - n * (GRAFT_RADIUS * 0.5), GRAFT_RADIUS, color});
         }
         for curve  array_add(*rings, .{it, GRAFT_RADIUS, color});
-        tube_sweep(out, rings, 14, cap_start = !aortic, cap_end = true);
+        tube_sweep(out, rings, 32, cap_start = !aortic, cap_end = true);
         mesh_add_sphere(out, curve[curve.count - 1], GRAFT_HANDLE_RADIUS, GRAFT_HANDLE_COLOR);
     }
 }
@@ -113,14 +114,14 @@ curve_margin :: (p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3) -> margin: 
 }
 
 // In-situ mammary conduit: leaves the origin heading down along the chest wall
-// (drifting a little toward the target) and arrives lying along the target
-// vessel on the epicardium, so the conduit makes a gentle S. The flattest
-// candidate that clears the myocardium wins; false if none does.
+// (drifting a little sideways toward the target, staying on the wall) and arrives
+// lying along the target vessel on the epicardium, so the conduit makes a gentle
+// S. The flattest candidate that clears the myocardium wins; false if none does.
 mammary_control_points :: (p0: Vector3, p3: Vector3, target_tangent: Vector3) -> Vector3, Vector3, bool {
     span := length(p3 - p0);
     if span < 1 return p0, p3, false;
     toward := (p3 - p0) / span;
-    depart := normalize(Vector3.{0, -1, 0} + toward * 0.35);
+    depart := normalize(Vector3.{toward.x * 0.35, -1, 0});
 
     n3 := myocardium_surface_normal(p3);
     approach := toward - n3 * dot(toward, n3);

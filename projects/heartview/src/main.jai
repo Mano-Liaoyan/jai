@@ -456,6 +456,8 @@ fatal_error :: (message: string) {
 // ---------------------------------------------------------------------------
 // Scene
 
+SILHOUETTE_SAMPLES_PER_MESH :: 640;
+
 build_static_scene :: () {
     start := seconds_since_init();
     anatomy_init();
@@ -465,8 +467,9 @@ build_static_scene :: () {
     lo := Vector3.{ FLOAT32_MAX,  FLOAT32_MAX,  FLOAT32_MAX};
     hi := Vector3.{-FLOAT32_MAX, -FLOAT32_MAX, -FLOAT32_MAX};
     grow :: (m: *Mesh_Data) #expand {
+        stride := max(1, m.vertices.count / SILHOUETTE_SAMPLES_PER_MESH);
         for m.vertices {
-            if it_index % 16 == 0  array_add(*app.silhouette_points, it.position);
+            if it_index % stride == 0  array_add(*app.silhouette_points, it.position);
             lo.x = min(lo.x, it.position.x); lo.y = min(lo.y, it.position.y); lo.z = min(lo.z, it.position.z);
             hi.x = max(hi.x, it.position.x); hi.y = max(hi.y, it.position.y); hi.z = max(hi.z, it.position.z);
         }
