@@ -105,7 +105,8 @@ window_minimize :: (window: Window_Type) {
 }
 
 window_toggle_maximized :: (window: Window_Type) {
-    ShowWindow(window, ifx IsZoomed(window) then SW_RESTORE else SW_MAXIMIZE);
+    if IsZoomed(window)  ShowWindow(window, SW_RESTORE);
+    else                 ShowWindow(window, SW_MAXIMIZE);
 }
 
 // ---------------------------------------------------------------------------
