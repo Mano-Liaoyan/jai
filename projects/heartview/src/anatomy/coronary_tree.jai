@@ -109,7 +109,7 @@ build_segment_highlight_mesh :: (c: *Case, s: Segment, color: Vector4, out: *Mes
         p, _, r := tree_sample(tree, s, t);
         array_add(*rings, .{p, apply_stenoses(tree, lookup, s, t, r) + SEGMENT_HIGHLIGHT_GAP, color});
     }
-    tube_sweep(out, rings, 12, cap_start = true, cap_end = true);
+    tube_sweep(out, rings, CORONARY_SIDES, cap_start = true, cap_end = true);
 }
 
 // The segments of c.dominance as tubes, with stenosis dips. Flat vessel grey, or
@@ -412,7 +412,7 @@ coronary_segment_tube :: (tree: *Tree, lookup: *Stenosis_Lookup, s: Segment, col
         p, _, r := tree_sample(tree, s, t);
         array_add(*rings, .{p, apply_stenoses(tree, lookup, s, t, r), color});
     }
-    sides := ifx cl.radii[0] >= 1.5 then 14 else 12;
+    sides := CORONARY_SIDES;
     is_end := segment_continuation(s) == .NONE;
     return tube_sweep(out, rings, sides, start_normal, cap_start = false, cap_end = is_end);
 }
@@ -528,7 +528,7 @@ stenosis_ring_profile :: (tree: *Tree, lookup: *Stenosis_Lookup, st: *Stenosis, 
 // Outer surface through centers/radii plus annular ends down to the vessel
 // surface (radius - gap - a little), so the sleeve is a closed-looking collar.
 sweep_sleeve :: (out: *Mesh_Data, centers: [] Vector3, radii: [] float, color: Vector4) {
-    SIDES :: 16;
+    SIDES :: 32;
     rings := NewArray(centers.count, Tube_Ring,, temp);
     for centers  rings[it_index] = .{it, radii[it_index], color};
     seed := perpendicular_to(normalize(centers[1] - centers[0], fallback = .{0, 1, 0}));
@@ -568,6 +568,7 @@ add_annulus :: (out: *Mesh_Data, center: Vector3, normal: Vector3, n: Vector3, o
 // ---- Centreline construction ----
 
 SURFACE_GAP :: 0.3;   // mm between the epicardium and the vessel wall
+CORONARY_SIDES :: 24; // around every coronary tube (and its hover highlight)
 
 Start_Kind :: enum u8 { RIGHT_OSTIUM; LEFT_OSTIUM; BRANCH; }
 
@@ -584,7 +585,8 @@ SHARED_SEGMENTS :: Segment.[.LM, .LAD_PROX, .LAD_MID, .LAD_DIST, .D1, .D1A, .D2,
 // around it (0 anterior, 90 patient's left, -90 right, +-180 posterior). See
 // heart_local_surface_hit. Measured landmarks of this heart: the right AV groove
 // runs y 36 (theta -28) .. 4.5 (theta -105) .. 20 at the crux (theta -131); the
-// posterior AV groove (left side) at y 26-35 for theta 120..-138; the posterior
+// left AV groove runs down y 37.5 (theta 86) .. 33.5 (theta 119) .. 28 (theta
+// 150), then y 26-30 round the back to theta -152; the posterior
 // IV groove from the crux down: (0, -126.5), (-20, -113.5), (-35, -95.5).
 build_tree :: (tree: *Tree, d: Dominance) {
     for 1..SEGMENT_COUNT - 1 {
@@ -641,23 +643,23 @@ build_tree :: (tree: *Tree, d: Dominance) {
     // Left circumflex: curves back into the left AV groove.
     if d == .RIGHT {
         build_vessel(tree, .BRANCH, .LM, .AV,
-            .[.{34, 86}, .{30, 100}, .{28, 115}, .{27, 130}, .{26.5, 146}],
-            .[.{.CX_PROX, -23, 1.8, 1.6}, .{.CX_DIST, 1.0, 1.5, 1.0}], takeoff_deg = 8);
+            .[.{37.5, 86}, .{37.5, 95}, .{37, 104}, .{35.5, 112}, .{33.5, 119}, .{31.5, 127}, .{29.5, 136}, .{28.5, 146}],
+            .[.{.CX_PROX, -23, 1.8, 1.6}, .{.CX_DIST, 1.0, 1.6, 1.0}], takeoff_deg = 36, free_knots = 3);
     } else {
         // Dominant CX: on along the posterior AV groove to the crux.
         build_vessel(tree, .BRANCH, .LM, .AV,
-            .[.{34, 86}, .{30, 100}, .{28, 115}, .{27, 130}, .{26.5, 150}, .{26, 170}, .{27, -170}, .{29.5, -152}, .{24, -141}, .{17.5, -134.5}, .{13, -131.5}],
-            .[.{.CX_PROX, -23, 2.0, 1.85}, .{.CX_DIST, 1.0, 1.75, 1.25}], takeoff_deg = 8, snap_knots = 8);
+            .[.{37.5, 86}, .{37.5, 95}, .{37, 104}, .{35.5, 112}, .{33.5, 119}, .{31.5, 127}, .{29.5, 136}, .{28, 150}, .{26, 170}, .{27, -170}, .{29.5, -152}, .{24, -141}, .{17.5, -134.5}, .{13, -131.5}],
+            .[.{.CX_PROX, -23, 2.0, 1.85}, .{.CX_DIST, 1.0, 1.85, 1.25}], takeoff_deg = 36, snap_knots = 10, free_knots = 3);
     }
     // OM1 (12a) at the end of CX prox, down the lateral LV wall.
     build_vessel(tree, .BRANCH, .CX_PROX, .NONE,
-        .[.{14, 95}, .{-6, 98}, .{-26, 100}, .{-42, 98}],
+        .[.{16, 106}, .{-4, 107}, .{-24, 108}, .{-42, 106}],
         .[.{.OM1, 1.0, 1.15, 0.8}]);
 
     if d == .RIGHT {
         // OM2 (12b) and the small left posterolaterals 14/14a/14b off the short CX dist.
         build_vessel(tree, .BRANCH, .CX_DIST, .NONE,
-            .[.{12, 111}, .{-8, 115}, .{-28, 117}, .{-42, 117}],
+            .[.{12, 118}, .{-8, 121}, .{-28, 122}, .{-42, 121}],
             .[.{.OM2, 1.0, 1.0, 0.7}]);
         build_vessel(tree, .BRANCH, .CX_DIST, .NONE,
             .[.{10, 128}, .{-6, 132}, .{-20, 135}, .{-30, 136}],
@@ -699,18 +701,20 @@ build_tree :: (tree: *Tree, d: Dominance) {
 
 // Left main, LAD with its diagonals, and the intermediate: the same in both dominances.
 build_left_anterior :: (tree: *Tree) {
-    // Left main: from the left sinus, between the pulmonary trunk and the left
-    // atrial appendage, down to the bifurcation.
+    // Left main: from the left sinus, behind the pulmonary trunk and below the
+    // left atrial appendage, to the bifurcation.
     build_vessel(tree, .LEFT_OSTIUM, .NONE, .NONE,
-        .[.{45, 69}, .{42.5, 68}],
-        .[.{.LM, 1.0, 2.2, 2.0}]);
-    // LAD: curves forward into the anterior interventricular groove, down to the apex.
+        .[.{43, 76.5}, .{36, 77}],
+        .[.{.LM, 1.0, 2.2, 1.9}]);
+    // LAD: comes forward round the left of the pulmonary root, joins the anterior
+    // interventricular groove below it and runs down to the apex.
     build_vessel(tree, .BRANCH, .LM, .IV,
-        .[.{33, 54}, .{24, 40}, .{14, 32}, .{-6, 23}, .{-26, 5}, .{-40, -14}, .{-54, -12}, .{-64, 0}],
-        .[.{.LAD_PROX, 0.27, 1.9, 1.6}, .{.LAD_MID, 0.58, 1.6, 1.3}, .{.LAD_DIST, 1.0, 1.3, 0.8}], takeoff_deg = 0);
-    // Intermediate (12): straight on, between the LAD and the CX.
+        .[.{31, 77}, .{27, 75.5}, .{22, 70.5}, .{17, 63}, .{10, 43}, .{-6, 23}, .{-26, 5}, .{-40, -14}, .{-54, -12}, .{-64, 0}],
+        .[.{.LAD_PROX, 0.27, 1.9, 1.6}, .{.LAD_MID, 0.59, 1.6, 1.3}, .{.LAD_DIST, 1.0, 1.3, 0.8}], takeoff_deg = 0, free_knots = 4);
+    // Intermediate (12): straight down the anterolateral wall, between the LAD
+    // with its diagonals and the CX with its obtuse marginals.
     build_vessel(tree, .BRANCH, .LM, .NONE,
-        .[.{30, 68}, .{12, 66}, .{-6, 68}, .{-22, 70}],
+        .[.{34, 83}, .{26, 88}, .{14, 92}, .{0, 93}, .{-12, 94}, .{-22, 95}],
         .[.{.IM, 1.0, 1.0, 0.75}], takeoff_deg = 8);
     // Diagonals fan over the anterolateral LV, roughly parallel: D1 (9) at the
     // 6/7 junction, D1a (9a) from mid 7, D2 (10) at the 7/8 transition, D2a (10a)
@@ -739,9 +743,11 @@ build_left_anterior :: (tree: *Tree) {
 // then smoothed and draped onto surface + radius a few times so it has no kinks.
 // snap_knots >= 0 snaps only that many knots (and the route up to the last of
 // them) into the groove; the rest are free (e.g. where the CX leaves the AV
-// groove for the crux).
+// groove for the crux). free_knots leaves the first knots (and the route up to
+// the next one) free, e.g. where the LAD comes round the pulmonary root into the
+// anterior IV groove.
 build_vessel :: (tree: *Tree, start: Start_Kind, from: Segment, groove: Groove, knots: [] Vector2, pieces: [] Piece,
-                  takeoff_deg := MAX_TAKEOFF_DEG, snap_knots := -1) {
+                  takeoff_deg := MAX_TAKEOFF_DEG, snap_knots := -1, free_knots := 0) {
     knots3: [..] Vector3;
     knots3.allocator = temp;
 
@@ -762,7 +768,7 @@ build_vessel :: (tree: *Tree, start: Start_Kind, from: Segment, groove: Groove, 
     for knots  array_add(*knots3, .{it.x, unwrap_near(it.y, ifx knots3.count then knots3[knots3.count - 1].y else it.y), 0});
 
     // Snap knots into the groove, then interpolate (y, theta) and snap again.
-    first_snapped := 1;   // the branch point / the first knot below the ostium stay put
+    first_snapped := 1 + free_knots;   // the branch point / the first knot below the ostium stay put
     last_snapped := knots3.count - 1;
     if snap_knots >= 0  last_snapped = min(last_snapped, (knots3.count - knots.count) + snap_knots - 1);
     for first_snapped..last_snapped  knots3[it] = snap_param(groove, knots3[it], 10, 12);
@@ -773,7 +779,8 @@ build_vessel :: (tree: *Tree, start: Start_Kind, from: Segment, groove: Groove, 
     catmull_rom_sample(knots3, PER_SPAN, *params);
     if groove != .NONE {
         last_param := ifx last_snapped >= knots3.count - 1 then params.count - 1 else last_snapped * PER_SPAN;
-        for * params  if it_index > 0 && it_index <= last_param  it.* = snap_param(groove, it.*, 3, 4);
+        first_param := ifx free_knots > 0 then first_snapped * PER_SPAN else 1;
+        for * params  if it_index >= first_param && it_index <= last_param  it.* = snap_param(groove, it.*, 3, 4);
         smooth_params(params, first_fixed = start == .BRANCH);
     }
 

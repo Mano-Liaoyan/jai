@@ -47,7 +47,7 @@ build_collateral_mesh :: (c: *Case, out: *Mesh_Data, only_id: u32 = 0) {
         if curve.count < 2 continue;
         array_reset_keeping_memory(*rings);
         for curve  array_add(*rings, .{it, COLLATERAL_RADIUS, COLLATERAL_COLOR});
-        tube_sweep(out, rings, 10, cap_start = true, cap_end = true);
+        tube_sweep(out, rings, 20, cap_start = true, cap_end = true);
     }
 }
 

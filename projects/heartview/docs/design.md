@@ -129,7 +129,17 @@ the 11/13 junction), and 14/14a/14b are siblings along 13, not a chain.
   +z anterior, +x left), tilted into model space by Rz 38° then Rx −22°
   (`heart_to_model` / `model_to_heart`). Route knots are (y mm, θ°) around the long
   axis: θ 0 anterior, 90 left, −90 right, ±180 posterior.
-- One centreline tree per dominance; LM, LAD, diagonals and IM are shared. Right: the
+- Chambers: tapered-ellipsoid LV and RV, the RA with its appendage, and the right
+  ventricular outflow tract rising up and to the left to the pulmonary valve, which lies
+  anterior, superior and left of the aortic valve. The left atrium lies behind the aortic
+  root, its roof rising a little to the left; its appendage sits on the upper left
+  border, under the left pulmonary artery and beside the pulmonary trunk, tip forward.
+- One centreline tree per dominance; LM, LAD, diagonals and IM are shared. The LM
+  (about 14 mm) leaves the left sinus behind the pulmonary trunk and below the left
+  atrial appendage; the LAD comes forward round the left of the pulmonary root into the
+  anterior IV groove and down to the apex; the IM runs down the anterolateral wall
+  between the diagonals and the obtuse marginals; the CX turns down into the left AV
+  groove. Right: the
   RCA runs in the right AV groove to the crux and gives the PDA (posterior IV groove)
   and the RPL with 16a–c; the short CX gives OM2 and three small 14/14a/14b on the
   lateral wall. Left: a small RCA ends past the acute margin; the CX (13) runs on in the
@@ -137,22 +147,33 @@ the 11/13 junction), and 14/14a/14b are siblings along 13, not a chain.
   ends as the LPDA in the posterior IV groove.
 - Vessels hug the epicardium (centreline at surface + radius + 0.3 mm); main vessels
   are snapped into the AV / IV grooves. A branch leaves its parent along a Hermite
-  lead-in on the parent's tangent (take-off at most 30°). The RCA and LM ostia are
+  lead-in on the parent's tangent (take-off at most 30° unless a vessel sets its own,
+  e.g. the CX 36° and the PDA 80°). The RCA and LM ostia are
   buried in the aortic sinus wall. Start radii: LM 2.2 mm, proximal 1.5–2.0, mid and
   distal 1.1–1.75, branches 0.8–1.15, tapering along each vessel.
 - Stenosis: a smooth cosine dip of the radius centred at `t`, `length_mm` wide, down to
   `radius * (1 - severity_pct/100)` but at least 0.15 mm, so an occlusion is a thread.
   Its ring is a sleeve 0.22 mm outside the narrowed lumen in the band colour, 0.8 mm
   longer than the lesion at each end.
-- Great vessels, one mesh and object id each: aorta (root in the sinus, ascending, arch
-  with brachiocephalic, left common carotid and left subclavian stubs, descending stub),
-  pulmonary trunk with LPA and RPA, SVC, IVC, four pulmonary veins. Every open end
+- Great vessels, one mesh and object id each, none passing through another: aorta
+  (root in the sinus, ascending to the right, arch running back over the pulmonary
+  bifurcation with brachiocephalic, left common carotid and left subclavian stubs,
+  descending behind the left atrium, left of the midline); pulmonary trunk (Ø 25 mm,
+  anterior and left of the aortic root, dividing under the arch) with the LPA under the
+  distal arch and the RPA behind the ascending aorta and the SVC; SVC, IVC; four
+  pulmonary veins into the left atrium, a superior and an inferior on each side, the
+  left ones a little higher. Each vessel starts inside the heart and is cut where it
+  comes out of the epicardium, so it meets the heart without a gap. Every open end
   shows a dark lumen ring.
+- Tessellation: the myocardium is a marching-tetrahedra surface on a 1.25 mm grid
+  (about 180k triangles, built in parallel); tubes have 24 sides (coronaries), 32
+  (grafts, stenosis rings) and 48–96 (great vessels).
 - Grafts: a cubic Bezier from source to anastomosis, control points pushed out so the
   conduit stays off the myocardium; radius 2.0 mm, a 3.0 mm handle sphere at the
   anastomosis. An in situ LIMA/RIMA starts at a fixed internal-mammary point (±25 mm X,
-  40 mm above the AV groove, +30 mm Z). Aorto-coronary grafts (SVG, RADIAL, and a free
-  LIMA/RIMA) start at the clicked aortic point (`has_source_point`), else at a default
+  40 mm above the AV groove, +42 mm Z: on the inner chest wall, in front of the heart)
+  and heads down the wall before lying down along the target. Aorto-coronary grafts
+  (SVG, RADIAL, and a free LIMA/RIMA) start at the clicked aortic point (`has_source_point`), else at a default
   point on the anterior-right ascending aorta (RADIAL a little higher), with the tube
   starting inside the aortic wall so the anastomosis looks flush.
 - Collaterals: a 0.8 mm tube along a great-circle arc around the heart centre, draped

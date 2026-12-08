@@ -98,7 +98,7 @@ tube_sweep :: (out: *Mesh_Data, rings: [] Tube_Ring, sides: int,
 }
 
 // Appends a UV sphere (outward normals, CCW).
-mesh_add_sphere :: (out: *Mesh_Data, center: Vector3, radius: float, color: Vector4, stacks := 10, slices := 16) {
+mesh_add_sphere :: (out: *Mesh_Data, center: Vector3, radius: float, color: Vector4, stacks := 20, slices := 32) {
     base := cast(u32) out.vertices.count;
     for i: 0..stacks {
         phi := PI * cast(float) i / cast(float) stacks;
